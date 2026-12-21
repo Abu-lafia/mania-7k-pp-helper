@@ -29,7 +29,11 @@ const cache = new Cache(path.join(root, "data"), {
 let oauth;
 try { oauth = JSON.parse(await fsp.readFile(path.join(root, 'oauth.local.json'), 'utf8')); }
 catch (error) { if (error.code !== 'ENOENT') throw new Error('Invalid local OAuth configuration.'); }
-const sources = new Sources(cache, { oauth, localBeatmapDirectory: config.localBeatmapDirectory });
+const sources = new Sources(cache, {
+  oauth,
+  maniaTrackerKey: config.maniaTrackerKey || oauth?.maniaTrackerKey,
+  localBeatmapDirectory: config.localBeatmapDirectory,
+});
 sources.snapshot = new Snapshot(path.join(root, 'data/snapshot/snapshot.sqlite'));
 const globalIndex = new GlobalIndex(path.join(root, "data"), sources, cache, {
   autoStart: config.disableBackgroundSync !== true,

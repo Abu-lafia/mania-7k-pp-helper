@@ -242,6 +242,78 @@ try {
   assert.equal(jobs.latest.players.length, 45);
   assert.equal(jobs.latest.maps[0].beatmap_id, 4001);
 
+  // 4. Acceleration verification:
+  // (a) Concurrent 10-worker human-deduplicated BP sync updates BOTH 7K and 4K in 1 single /scores/best fetch!
+  // (b) Official 50-user public batch Mania Tracker endpoint updates all pending users in 1 batch request!
+  let bestCallsFor1001 = 0;
+  let activeBpWorkers = 0;
+  let peakBpWorkers = 0;
+  let batchTrackerCalls = 0;
+
+  // Mark 6 dual-listed players (1001..1006) as needing both 7K & 4K BP sync and tracker sync
+  for (let uid = 1001; uid <= 1006; uid++) {
+    idx.db.prepare("UPDATE players_mania SET needs_bp_sync = 1, bp_truncated = 0, needs_tracker_sync = 1 WHERE id = ?").run(uid);
+  }
+  mockSources.maniaTrackerKey = "test-public-api-key";
+  const origReq = mockSources.request;
+  mockSources.request = async (url) => {
+    if (url.includes("/scores/best")) {
+      if (url.includes("/users/1001/scores/best")) bestCallsFor1001++;
+      peakBpWorkers = Math.max(peakBpWorkers, ++activeBpWorkers);
+      await new Promise((r) => setTimeout(r, 15));
+      activeBpWorkers--;
+      return [
+        {
+          id: 9101,
+          pp: 210,
+          accuracy: 0.968,
+          mods: [],
+          beatmap: { id: 7001, beatmapset_id: 701, mode_int: 3, cs: 7, convert: false, status: "approved", version: "7K Approved", bpm: 180, total_length: 140, count_circles: 900, count_sliders: 100 },
+          beatmapset: { id: 701, artist: "Classic", title: "Approved Gem", creator: "OldMapper" },
+        },
+        {
+          id: 9102,
+          pp: 320,
+          accuracy: 0.975,
+          mods: ["DT"],
+          beatmap: { id: 4001, beatmapset_id: 401, mode_int: 3, cs: 4, convert: false, status: "ranked", version: "4K Extra", bpm: 190, total_length: 130, count_circles: 1100, count_sliders: 200 },
+          beatmapset: { id: 401, artist: "4K Artist", title: "4K Banger", creator: "4KMapper" },
+        },
+      ];
+    }
+    if (url.includes("/api/public/v1/players/skills")) {
+      batchTrackerCalls++;
+      const usersParam = new URL(url).searchParams.get("users") || "";
+      const ids = usersParam.split(",").filter(Boolean).map(Number);
+      return {
+        players: ids.map((userId) => ({
+          userId,
+          computedAt: recentIso,
+          status: "ready",
+          keymodes: {
+            "7": { dan: { rc: { label: "8", value: 8.3 }, ln: { label: "6", value: 6.2 } } },
+            "4": { dan: { rc: { label: "Alpha", value: 11.4 }, ln: { label: "10", value: 10.1 } } },
+          },
+        })),
+      };
+    }
+    return origReq(url);
+  };
+
+  // Clear needs_tracker_sync on the other 39 test players so batch size is just 1001..1006
+  idx.db.prepare("UPDATE players_mania SET needs_tracker_sync = 0 WHERE id > 1006").run();
+  await idx.syncPendingPlayers(new AbortController().signal);
+
+  assert.equal(bestCallsFor1001, 1); // 1 single HTTP request populated BOTH 7K and 4K for user 1001!
+  assert.ok(peakBpWorkers >= 4); // Multi-worker concurrency confirmed!
+  assert.equal(batchTrackerCalls, 1); // All 6 dual-mode players (12 rows) synced in 1 single batch call!
+  assert.equal(idx.stmts.getPlayer.get(1001, 7).needs_bp_sync, 0);
+  assert.equal(idx.stmts.getPlayer.get(1001, 4).needs_bp_sync, 0);
+  const tr7 = JSON.parse(idx.stmts.getPlayer.get(1001, 7).tracker_json);
+  const tr4 = JSON.parse(idx.stmts.getPlayer.get(1001, 4).tracker_json);
+  assert.equal(tr7.regular.group, "8dan");
+  assert.equal(tr4.regular.label, "Alpha");
+
   idx.db.close();
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
