@@ -29,6 +29,7 @@ const cache = new Cache(path.join(root, "data"), {
 let oauth;
 try { oauth = JSON.parse(await fsp.readFile(path.join(root, 'oauth.local.json'), 'utf8')); }
 catch (error) { if (error.code !== 'ENOENT') throw new Error('Invalid local OAuth configuration.'); }
+if (oauth) oauth.tokenCacheFile = path.join(root, 'data/oauth-token.local.json');
 const sources = new Sources(cache, {
   oauth,
   maniaTrackerKey: config.maniaTrackerKey || oauth?.maniaTrackerKey,
