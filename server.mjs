@@ -32,6 +32,7 @@ catch (error) { if (error.code !== 'ENOENT') throw new Error('Invalid local OAut
 const sources = new Sources(cache, {
   oauth,
   maniaTrackerKey: config.maniaTrackerKey || oauth?.maniaTrackerKey,
+  maniaTrackerBackupKey: config.maniaTrackerBackupKey || oauth?.maniaTrackerBackupKey,
   localBeatmapDirectory: config.localBeatmapDirectory,
 });
 sources.snapshot = new Snapshot(path.join(root, 'data/snapshot/snapshot.sqlite'));
