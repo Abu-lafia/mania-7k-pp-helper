@@ -227,9 +227,17 @@ export function filterTableMaps(
   const q = String(search || "").trim().toLowerCase();
   const singlePpCeiling =
     hideOutliers &&
-    queryMeta?.frontier_fallback &&
-    Number.isFinite(queryMeta?.recommended_single_pp_max)
-      ? queryMeta.recommended_single_pp_max
+    queryMeta?.mode === "pp" &&
+    Number.isFinite(queryMeta?.max)
+      ? Number.isFinite(queryMeta?.recommended_single_pp_max)
+        ? queryMeta.recommended_single_pp_max
+        : Math.max(
+            105,
+            Math.round(
+              Math.max(queryMeta.max, 500) /
+                (queryMeta.max <= 2500 ? 13.5 : 11.5),
+            ),
+          )
       : null;
 
   const result = [];
@@ -262,7 +270,7 @@ export function filterTableMaps(
           : Number.isFinite(map.pp_96)
             ? map.pp_96
             : null;
-        if (refPp != null && refPp > singlePpCeiling * 1.25) continue;
+        if (refPp != null && refPp > singlePpCeiling) continue;
       }
     }
 

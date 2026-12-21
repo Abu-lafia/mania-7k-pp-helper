@@ -160,11 +160,20 @@ assert.ok(lnCalc.avg_ln_ms >= 450);
     m.pp_max = 300;
   }
 
-  // Outlier filter hides map 12 (<92.5% median acc)
+  // Outlier filter hides map 12 (<92.5% median acc) AND over-ranked 9★ smurf plays on low-PP queries
+  const smurfMap = {
+    ...agg.maps[0],
+    key: "99:NM",
+    beatmap_id: 99,
+    stars: 9.3,
+    pp_median: 647,
+    pp_max: 880,
+    quality_noise: false,
+  };
   const cleanAll = core.filterTableMaps(
-    agg.maps,
+    [...agg.maps, smurfMap],
     { hideOutliers: true },
-    {},
+    { mode: "pp", min: 2400, max: 3500 },
     null,
     [p1, p2],
   );
