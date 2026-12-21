@@ -124,7 +124,15 @@ async function api(url, body) {
         : { "Content-Type": "application/json", "X-App-Token": state.token },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = await response.json();
+  const text = await response.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(
+      response.ok ? "Invalid server response." : `HTTP ${response.status} (请求超时或网关繁忙，请重试)`,
+    );
+  }
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
 }
@@ -964,7 +972,11 @@ $("account-clear")?.addEventListener("click", () => {
   if (state.result) renderMapViews();
 });
 
-async function runAccountAnalysis({ refresh = false, switchTab = true } = {}) {
+async function runAccountAnalysis({
+  refresh = false,
+  switchTab = true,
+  allowAutoKeySwitch = false,
+} = {}) {
   const user = $("account-input")?.value.trim() || "";
   const bearerToken = $("account-token")?.value.trim() || "";
   if (!user && !state.localReplays.length) {
@@ -979,24 +991,36 @@ async function runAccountAnalysis({ refresh = false, switchTab = true } = {}) {
     icons();
   }
   try {
-    let data;
-    if (bearerToken || state.localReplays.length || state.token) {
+    const fetchForKeys = async (targetKeys) => {
       if (bearerToken || state.localReplays.length) {
-        data = await api("/api/player/analyze", {
+        return api("/api/player/analyze", {
           user,
-          keys: state.keys,
+          keys: targetKeys,
           refresh,
           bearer_token: bearerToken,
           local_replays: state.localReplays,
         });
-      } else {
-        data = await api(
-          `/api/player/analyze?user=${encodeURIComponent(user)}&keys=${state.keys}${refresh ? "&refresh=1" : ""}`,
-        );
       }
-    } else {
-      data = await api(
-        `/api/player/analyze?user=${encodeURIComponent(user)}&keys=${state.keys}${refresh ? "&refresh=1" : ""}`,
+      return api(
+        `/api/player/analyze?user=${encodeURIComponent(user)}&keys=${targetKeys}${refresh ? "&refresh=1" : ""}`,
+      );
+    };
+
+    let data = await fetchForKeys(state.keys);
+
+    // If user searched a single-mode player (e.g. Saragi: 4K 21,386pp / 7K 0pp) while on the empty mode, auto-switch!
+    const otherK = state.keys === 4 ? 7 : 4;
+    const otherPp = Number(otherK === 4 ? data?.pp_4k : data?.pp_7k) || 0;
+    if (
+      allowAutoKeySwitch &&
+      (Number(data?.pp) || 0) === 0 &&
+      (data?.deep?.counts?.unique_7k_analyzed || 0) === 0 &&
+      otherPp >= 50
+    ) {
+      await setKeyMode(otherK, { reloadAccount: false, autoSwitchTable: false });
+      data = await fetchForKeys(otherK);
+      toast(
+        `检测到 ${data.username} 主修 ${otherK}K (${num(otherPp, 0)} pp)，已自动切换至 ${otherK}K 诊断视角`,
       );
     }
     state.account = data;
@@ -1028,7 +1052,11 @@ async function runAccountAnalysis({ refresh = false, switchTab = true } = {}) {
 
 $("account-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  await runAccountAnalysis({ refresh: false, switchTab: true });
+  await runAccountAnalysis({
+    refresh: false,
+    switchTab: true,
+    allowAutoKeySwitch: true,
+  });
 });
 
 async function executePrescription(prescId) {
