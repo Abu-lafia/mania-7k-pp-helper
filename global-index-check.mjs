@@ -314,6 +314,15 @@ try {
   assert.equal(tr7.regular.group, "8dan");
   assert.equal(tr4.regular.label, "Alpha");
 
+  // (c) bootstrapFromLocalCaches NEVER downgrades bp_tier='exact' even if tracker_synced_at=0 & snapshot exists!
+  idx.db.prepare("UPDATE players_mania SET tracker_synced_at = 0, updated_at = ? WHERE id = 1001 AND key_count = 7").run(Date.now() + 5000);
+  mockSources.snapshot = {
+    player: () => ({ scores: [{ key_count: 7, is7: true, beatmap_id: 7002, mod: "NM", pp: 50, acc: 90, bp_rank: 1 }] }),
+  };
+  await idx.bootstrapFromLocalCaches(new AbortController().signal);
+  assert.equal(idx.stmts.getPlayer.get(1001, 7).bp_tier, "exact");
+  assert.equal(idx.stmts.getPlayer.get(1001, 7).needs_bp_sync, 0);
+
   idx.db.close();
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
