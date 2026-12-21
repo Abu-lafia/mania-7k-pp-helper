@@ -2299,3 +2299,57 @@ dialog::backdrop {
     align-items: flex-start;
   }
 }
+
+
+/* 4K / 7K Header Switcher & Global Index Sync Dialog */
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.key-switch {
+  display: inline-flex;
+  background: #1f1b20;
+  border: 1px solid #584350;
+  border-radius: 7px;
+  padding: 3px;
+  gap: 3px;
+}
+.key-pill {
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 12px;
+  padding: 4px 11px;
+  border-radius: 5px;
+  min-height: 28px;
+}
+.key-pill.active {
+  background: var(--pink-strong);
+  color: #24161e;
+}
+.sync-pill {
+  gap: 7px;
+  white-space: nowrap;
+}
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mint);
+}
+.sync-dot.busy {
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber);
+}
+.sync-banner {
+  background: #231f24;
+  border: 1px solid #54414d;
+  border-radius: 7px;
+  padding: 12px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}

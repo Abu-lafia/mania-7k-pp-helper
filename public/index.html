@@ -21,13 +21,27 @@
   <body>
     <header class="app-header">
       <div class="container header-inner">
-        <a class="brand" href="/" aria-label="mania 7k pp helper home"
-          ><span class="brand-mark" aria-hidden="true"
-            ><i></i><i></i><i></i><i></i><i></i><i></i><i></i
-          ></span>
-          <h1>mania <b>7k</b> pp helper</h1></a
-        >
+        <div class="brand-group">
+          <a class="brand" href="/" aria-label="mania pp helper home"
+            ><span class="brand-mark" aria-hidden="true"
+              ><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+            ></span>
+            <h1>mania <b id="brand-key">7k</b> pp helper</h1></a
+          >
+          <div id="key-switch" class="key-switch" role="group" aria-label="Key mode">
+            <button type="button" class="key-pill active" data-key-mode="7">7K</button>
+            <button type="button" class="key-pill" data-key-mode="4">4K</button>
+          </div>
+        </div>
         <div class="header-actions">
+          <button
+            id="sync-open"
+            type="button"
+            class="secondary compact sync-pill"
+            title="Global 4K & 7K index status"
+          >
+            <span class="sync-dot"></span><span id="sync-pill-text">Global index</span>
+          </button>
           <span class="local-status"><span></span>Local</span
           ><button
             id="downloads-open"
@@ -61,7 +75,7 @@
           <h2 id="search-heading">Find your player pool</h2>
           <span class="context-label"
             ><i data-lucide="globe-2"></i>Worldwide
-            <span class="context-divider">/</span> osu!mania 7K · 0 pp to Top</span
+            <span class="context-divider">/</span> <span id="context-mode-text">osu!mania 7K · 0 pp to Top</span></span
           >
         </div>
         <form id="search-form">
@@ -695,6 +709,15 @@
         <p id="download-path" class="path"></p>
         <div id="download-items"></div>
       </div>
+    </dialog>
+    <dialog id="sync-dialog">
+      <div class="dialog-header">
+        <h2>Global 4K &amp; 7K active index</h2>
+        <button class="icon-button" data-close title="Close" aria-label="Close">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="dialog-body" id="sync-dialog-body"></div>
     </dialog>
     <div id="toast" class="toast" role="status" hidden></div>
   </body>

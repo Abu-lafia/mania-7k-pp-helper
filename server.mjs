@@ -8,6 +8,7 @@ import { setDefaultResultOrder } from "node:dns";
 import { Cache } from "./lib/cache.mjs";
 import { Sources } from "./lib/sources.mjs";
 import { Snapshot } from "./lib/snapshot.mjs";
+import { GlobalIndex } from "./lib/global-index.mjs";
 import { loadDanAsset } from "./lib/dan-assets.mjs";
 import { Visitors } from "./lib/visitors.mjs";
 
@@ -30,6 +31,10 @@ try { oauth = JSON.parse(await fsp.readFile(path.join(root, 'oauth.local.json'),
 catch (error) { if (error.code !== 'ENOENT') throw new Error('Invalid local OAuth configuration.'); }
 const sources = new Sources(cache, { oauth, localBeatmapDirectory: config.localBeatmapDirectory });
 sources.snapshot = new Snapshot(path.join(root, 'data/snapshot/snapshot.sqlite'));
+const globalIndex = new GlobalIndex(path.join(root, "data"), sources, cache, {
+  autoStart: config.disableBackgroundSync !== true,
+});
+sources.globalIndex = globalIndex;
 const mime = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -102,7 +107,10 @@ const server = http.createServer(async (req, res) => {
           redis: redis?.status || "disabled",
         },
         snapshot: sources.snapshot.open() ? {date:sources.snapshot.date, scope:'Mania top 10,000 sample; legacy BP preview'} : null,
+        global_index: globalIndex.status(),
       });
+    if (req.method === "GET" && url.pathname === "/api/sync/status")
+      return json(res, 200, globalIndex.status());
     if (req.method === "GET" && url.pathname === "/api/results/latest")
       return json(res, 200, jobs.latest);
     if (
@@ -119,6 +127,7 @@ const server = http.createServer(async (req, res) => {
       (url.pathname === "/api/player" || url.pathname === "/api/player/analyze")
     ) {
       const userQuery = url.searchParams.get("user") || "";
+      const keys = Number(url.searchParams.get("keys")) === 4 ? 4 : 7;
       const refresh = ["1", "true"].includes(
         (url.searchParams.get("refresh") || "").toLowerCase(),
       );
@@ -126,9 +135,11 @@ const server = http.createServer(async (req, res) => {
       const bearerToken = headerAuth.startsWith("Bearer ")
         ? headerAuth.slice(7).trim()
         : "";
-      const profile = await sources.analyzePlayer(
-        { user: userQuery, refresh, bearerToken },
-        AbortSignal.timeout(45000),
+      const profile = await sources.withForeground(() =>
+        sources.analyzePlayer(
+          { user: userQuery, keys, refresh, bearerToken },
+          AbortSignal.timeout(90000),
+        ),
       );
       return json(res, 200, profile);
     }
@@ -180,16 +191,19 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/search")
         return json(res, 202, jobs.start(input));
       if (url.pathname === "/api/player/analyze") {
-        const profile = await sources.analyzePlayer(
-          {
-            user: input.user || "",
-            refresh: input.refresh === true,
-            bearerToken: input.bearer_token || "",
-            localReplays: Array.isArray(input.local_replays)
-              ? input.local_replays
-              : [],
-          },
-          AbortSignal.timeout(45000),
+        const profile = await sources.withForeground(() =>
+          sources.analyzePlayer(
+            {
+              user: input.user || "",
+              keys: Number(input.keys) === 4 ? 4 : 7,
+              refresh: input.refresh === true,
+              bearerToken: input.bearer_token || "",
+              localReplays: Array.isArray(input.local_replays)
+                ? input.local_replays
+                : [],
+            },
+            AbortSignal.timeout(90000),
+          ),
         );
         return json(res, 200, profile);
       }
@@ -279,6 +293,7 @@ server.on("listening", async () => {
     }).unref();
 });
 process.on("SIGINT", () => {
+  globalIndex.stop();
   visitors.stop();
   server.close();
   cache.close();

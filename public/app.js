@@ -3,6 +3,7 @@ import { loadPersonalResult, savePersonalResult } from "./visitor-storage.js";
 initLanguage();
 import {
   STAGE_PRESETS,
+  STAGE_PRESETS_BY_KEY,
   histogram,
   danHistogram,
   sorted,
@@ -50,6 +51,7 @@ const safeUrl = (value) => {
 };
 
 const state = {
+  keys: 7,
   token: null,
   result: null,
   view: "players",
@@ -80,7 +82,16 @@ const state = {
   accountLoading: false,
   localReplays: [],
   accountScoreTab: "active",
+  syncStatus: null,
 };
+
+function activePresets() {
+  return (
+    (typeof STAGE_PRESETS_BY_KEY !== "undefined" &&
+      STAGE_PRESETS_BY_KEY[state.keys]) ||
+    STAGE_PRESETS
+  );
+}
 
 function playedLookupMap() {
   const map = new Map();
@@ -147,34 +158,63 @@ function changeMode() {
   for (const name of ["range-max", "slider-max"]) $(name).value = b;
   $("range-label").textContent = rank
     ? t("World rank range")
-    : t("7K performance range");
+    : t(`${state.keys}K performance range`);
   $("range-caption").textContent = rank ? "#1 - #10,000" : "0 - 40,000 pp";
   $("limit-min").textContent = num(low);
   $("limit-max").textContent = num(high);
   $("slider-min").setAttribute(
     "aria-label",
-    rank ? t("Minimum world rank") : t("Minimum 7K pp"),
+    rank ? t("Minimum world rank") : t(`Minimum ${state.keys}K pp`),
   );
   $("slider-max").setAttribute(
     "aria-label",
-    rank ? t("Maximum world rank") : t("Maximum 7K pp"),
+    rank ? t("Maximum world rank") : t(`Maximum ${state.keys}K pp`),
   );
   $("form-error").hidden = true;
   rangeFill();
   syncPresetHighlight();
 }
 
+function setKeyMode(newKeys, { reloadAccount = true } = {}) {
+  const k = Number(newKeys) === 4 ? 4 : 7;
+  state.keys = k;
+  try {
+    localStorage.setItem("7khelper-key-mode", String(k));
+  } catch {}
+  if ($("brand-key")) $("brand-key").textContent = `${k}k`;
+  if ($("context-mode-text"))
+    $("context-mode-text").textContent = t(`osu!mania ${k}K · 0 pp to Top`);
+  document.querySelectorAll("[data-key-mode]").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.keyMode) === k);
+  });
+  renderPresets();
+  changeMode();
+  if (reloadAccount && state.account && $("account-input")?.value.trim()) {
+    void runAccountAnalysis({ refresh: false, switchTab: false });
+  }
+}
+
+$("key-switch")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-key-mode]");
+  if (!btn) return;
+  const next = Number(btn.dataset.keyMode) === 4 ? 4 : 7;
+  if (next !== state.keys) setKeyMode(next);
+});
+
 function renderPresets() {
   const host = $("preset-buttons");
   if (!host) return;
-  host.innerHTML = STAGE_PRESETS.map(
-    (p) =>
-      `<button type="button" class="preset-chip" data-preset="${p.id}"><strong>${esc(p.label)}</strong><span>${esc(p.sub)}</span></button>`,
-  ).join("");
+  const presets = activePresets();
+  host.innerHTML = presets
+    .map(
+      (p) =>
+        `<button type="button" class="preset-chip" data-preset="${p.id}"><strong>${esc(p.label)}</strong><span>${esc(p.sub)}</span></button>`,
+    )
+    .join("");
   host.onclick = (event) => {
     const btn = event.target.closest("[data-preset]");
     if (!btn) return;
-    const preset = STAGE_PRESETS.find((x) => x.id === btn.dataset.preset);
+    const preset = activePresets().find((x) => x.id === btn.dataset.preset);
     if (!preset) return;
     applySearchRange(preset.mode, preset.min, preset.max, true);
   };
@@ -186,8 +226,9 @@ function syncPresetHighlight() {
   const curMode = mode();
   const min = Number($("range-min").value);
   const max = Number($("range-max").value);
+  const presets = activePresets();
   host.querySelectorAll("[data-preset]").forEach((btn) => {
-    const p = STAGE_PRESETS.find((x) => x.id === btn.dataset.preset);
+    const p = presets.find((x) => x.id === btn.dataset.preset);
     btn.classList.toggle(
       "active",
       !!p && p.mode === curMode && p.min === min && p.max === max,
@@ -250,6 +291,7 @@ async function triggerSearch(searchMode, min, max, refresh = false) {
   $("search-button").disabled = true;
   try {
     const job = await api("/api/search", {
+      keys: state.keys,
       mode: searchMode,
       min,
       max,
@@ -794,18 +836,19 @@ async function runAccountAnalysis({ refresh = false, switchTab = true } = {}) {
       if (bearerToken || state.localReplays.length) {
         data = await api("/api/player/analyze", {
           user,
+          keys: state.keys,
           refresh,
           bearer_token: bearerToken,
           local_replays: state.localReplays,
         });
       } else {
         data = await api(
-          `/api/player/analyze?user=${encodeURIComponent(user)}${refresh ? "&refresh=1" : ""}`,
+          `/api/player/analyze?user=${encodeURIComponent(user)}&keys=${state.keys}${refresh ? "&refresh=1" : ""}`,
         );
       }
     } else {
       data = await api(
-        `/api/player/analyze?user=${encodeURIComponent(user)}${refresh ? "&refresh=1" : ""}`,
+        `/api/player/analyze?user=${encodeURIComponent(user)}&keys=${state.keys}${refresh ? "&refresh=1" : ""}`,
       );
     }
     state.account = data;
@@ -870,20 +913,22 @@ function renderAccountMini() {
   host.hidden = false;
   const avatar = safeUrl(acc.avatar || `https://a.ppy.sh/${acc.id}`);
   const prescs = acc.deep?.prescriptions || [];
+  const accKey = acc.key_count || state.keys;
   const apiLink = acc.username
-    ? `/api/player/analyze?user=${encodeURIComponent(acc.id || acc.username)}`
+    ? `/api/player/analyze?user=${encodeURIComponent(acc.id || acc.username)}&keys=${accKey}`
     : "";
   host.innerHTML = `
     <div class="mini-profile">
       ${avatar ? `<img class="avatar" src="${esc(avatar)}" alt="" />` : ""}
       <div>
-        <strong>${esc(acc.username)}</strong>
+        <strong>${esc(acc.username)} <span class="api-tag">${accKey}K 视角</span></strong>
         <span class="mini-stats">
-          7K <b>${num(acc.pp, 0)} pp</b>${acc.profile_rank ? ` (#${num(acc.profile_rank)})` : ""}
-          ${acc.pp_4k ? ` · 4K ${num(acc.pp_4k, 0)} pp` : ""}
+          ${accKey}K <b>${num(acc.pp, 0)} pp</b>${acc.profile_rank ? ` (#${num(acc.profile_rank)})` : ""}
+          ${accKey === 7 && acc.pp_4k ? ` · 4K ${num(acc.pp_4k, 0)} pp` : ""}
+          ${accKey === 4 && acc.pp_7k ? ` · 7K ${num(acc.pp_7k, 0)} pp` : ""}
           ${acc.regular ? ` · 常规 <b>${esc(acc.regular.label)}</b>` : ""}
           ${acc.ln ? ` · LN <b class="mint-text">${esc(acc.ln.label)}</b>` : ""}
-          · 已解析 <b>${num(acc.deep?.counts?.unique_7k_analyzed || 0)}</b> 首 7K 成绩
+          · 已解析 <b>${num(acc.deep?.counts?.unique_7k_analyzed || 0)}</b> 首 ${accKey}K 成绩
         </span>
       </div>
     </div>
@@ -925,9 +970,11 @@ function renderAccountDashboard() {
   const d = acc.deep;
   const c = d.counts;
   const sb = d.style_breakdown;
+  const accKey = acc.key_count || state.keys;
+  const otherKey = accKey === 4 ? 7 : 4;
   const avatar = safeUrl(acc.avatar || `https://a.ppy.sh/${acc.id}`);
   const flag = flagUrl(acc.country);
-  const apiUrl = `${location.origin}/api/player/analyze?user=${encodeURIComponent(acc.id || acc.username)}`;
+  const apiUrl = `${location.origin}/api/player/analyze?user=${encodeURIComponent(acc.id || acc.username)}&keys=${accKey}`;
 
   const styleCard = (title, toneClass, bucket, subNote) => `
     <div class="diag-card ${toneClass}">
@@ -960,18 +1007,19 @@ function renderAccountDashboard() {
           <div class="hero-name-row">
             <h2><a href="https://osu.ppy.sh/users/${acc.id}/mania" target="_blank" rel="noreferrer">${esc(acc.username)}</a></h2>
             ${flag ? `<img class="country-flag" src="${esc(safeUrl(flag))}" alt="${esc(acc.country)}" />` : ""}
-            <span class="api-tag">${acc.api_powered ? "osu! API v2 + WASM 深度取证" : "公开主页解析"}</span>
+            <span class="api-tag">${accKey}K · ${acc.api_powered ? "API v2 + 分支定界穿透取证" : "公开主页解析"}</span>
           </div>
           <div class="hero-kpis">
-            <span>7K <strong>${num(acc.pp, 2)} pp</strong>${acc.profile_rank ? ` (#${num(acc.profile_rank)})` : ""}</span>
-            ${acc.pp_4k ? `<span>4K <strong>${num(acc.pp_4k, 2)} pp</strong>${acc.rank_4k ? ` (#${num(acc.rank_4k)})` : ""}</span>` : ""}
+            <span>${accKey}K <strong>${num(acc.pp, 2)} pp</strong>${acc.profile_rank ? ` (#${num(acc.profile_rank)})` : ""}</span>
+            ${accKey === 7 && acc.pp_4k ? `<span>4K <strong>${num(acc.pp_4k, 2)} pp</strong>${acc.rank_4k ? ` (#${num(acc.rank_4k)})` : ""}</span>` : ""}
+            ${accKey === 4 && acc.pp_7k ? `<span>7K <strong>${num(acc.pp_7k, 2)} pp</strong>${acc.rank_7k ? ` (#${num(acc.rank_7k)})` : ""}</span>` : ""}
             ${acc.accuracy != null ? `<span>总准度 <strong>${num(acc.accuracy, 2)}%</strong></span>` : ""}
             ${acc.play_time_hours ? `<span>Mania 时长 <strong>${num(acc.play_time_hours, 1)}h</strong></span>` : ""}
           </div>
           <div class="hero-coverage small muted">
-            扫描范围：总 Mania BP 前 ${num(c.total_mania_bps_checked)}（7K ${num(c.mania_7k_bps)} 首 / 4K ${num(c.mania_4k_bps)} 首）
-            · 常打谱面追回 ${num(c.recovered_7k_scores)} 首
-            · 近期 7K 练习 ${num(c.recent_7k_plays)} 把（过关 ${num(c.recent_7k_passed)} / 失败 ${num(c.recent_7k_failed)}）
+            扫描范围：总 Mania BP 前 ${num(c.total_mania_bps_checked)}（${accKey}K ${num(c.mania_7k_bps)} 首 / ${otherKey}K ${num(c.mania_4k_bps)} 首）
+            · 双修穿透追回 ${num(c.recovered_7k_scores)} 首
+            · 近期 ${accKey}K 练习 ${num(c.recent_7k_plays)} 把（过关 ${num(c.recent_7k_passed)} / 失败 ${num(c.recent_7k_failed)}）
             ${c.local_replays_analyzed ? ` · 本地 .osr ${num(c.local_replays_analyzed)} 把` : ""}
             · 客户端：Stable ${num(d.client_breakdown.stable)} / Lazer(CL) ${num(d.client_breakdown.lazer_cl)} / Lazer(V2) ${num(d.client_breakdown.lazer_v2)}
           </div>
@@ -979,10 +1027,11 @@ function renderAccountDashboard() {
       </div>
       <div class="hero-right">
         <div class="hero-dans">
-          <div><span class="small muted">7K 常规</span>${danCell(acc.regular, "regular")}</div>
-          <div><span class="small muted">7K LN</span>${danCell(acc.ln, "ln")}</div>
+          <div><span class="small muted">${accKey}K 常规</span>${danCell(acc.regular, "regular")}</div>
+          <div><span class="small muted">${accKey}K LN</span>${danCell(acc.ln, "ln")}</div>
         </div>
         <div class="hero-buttons">
+          <button type="button" class="secondary compact accent-border" id="acc-toggle-keys">${icon("repeat")}切换 ${otherKey}K 诊断</button>
           <button type="button" class="secondary compact" id="acc-refresh-live">${icon("refresh-cw")}实时重扫</button>
           <button type="button" class="secondary compact" id="acc-copy-api" data-api-url="${esc(apiUrl)}">${icon("link")}复制 API 接口</button>
           <button type="button" class="secondary compact" id="acc-export-json">${icon("download")}导出 JSON</button>
@@ -1121,6 +1170,9 @@ function renderAccountDashboard() {
     </section>
   `;
 
+  host.querySelector("#acc-toggle-keys")?.addEventListener("click", () => {
+    setKeyMode(otherKey, { reloadAccount: true });
+  });
   host.querySelector("#acc-refresh-live")?.addEventListener("click", () => {
     void runAccountAnalysis({ refresh: true, switchTab: false });
   });
@@ -1268,8 +1320,9 @@ function renderResult(preserveSelection = false) {
     hour: "2-digit",
     minute: "2-digit",
   });
+  const rk = r.query.keys === 4 ? 4 : 7;
   $("result-time").textContent =
-    `${r.query.mode === "rank" ? t("World rank") : "7K pp"} ${sourceNumber(r.query.min)} - ${sourceNumber(r.query.max)} / ${when}` +
+    `${rk}K · ${r.query.mode === "rank" ? t("World rank") : `${rk}K pp`} ${sourceNumber(r.query.min)} - ${sourceNumber(r.query.max)} / ${when}` +
     (r.partial
       ? ` / ${r.phase === "snapshot" ? t("Snapshot preview") + " " + r.snapshot_date : t("Quick result")} · ${t("Updating in background")}`
       : "");
@@ -1956,10 +2009,90 @@ document.addEventListener(
   true,
 );
 
+function renderSyncStatus(sync) {
+  if (!sync) return;
+  state.syncStatus = sync;
+  const pill = $("sync-pill-text");
+  const dot = document.querySelector("#sync-open .sync-dot");
+  if (pill) {
+    const m = sync.modes?.[state.keys] || sync.modes?.[7];
+    if (m && m.qualified_players > 0) {
+      pill.textContent = `${state.keys}K 库 ${num(m.bp_synced_players)}/${num(m.qualified_players)}`;
+    } else {
+      pill.textContent = sync.running ? "索引初始化中…" : t("Global index");
+    }
+  }
+  if (dot) {
+    dot.classList.toggle("busy", sync.running && sync.phase !== "standby");
+  }
+  const body = $("sync-dialog-body");
+  if (body && $("sync-dialog")?.open) {
+    const modeCard = (k, label) => {
+      const m = sync.modes?.[k] || {};
+      const pct = m.provisional_percent || 0;
+      const exactPct = m.coverage_percent || 0;
+      return `<div class="diag-card ${k === 7 ? "tone-ln" : "tone-rice"}">
+        <div class="diag-card-head">
+          <h4>${label}</h4>
+          <span class="small muted">精确覆盖 ${exactPct}% (总就绪 ${pct}%)</span>
+        </div>
+        <div class="diag-main-num">${num(m.bp_synced_players)} / ${num(m.qualified_players)} <span class="small muted">合格活跃玩家</span></div>
+        <div class="skill-bar-track" style="margin:8px 0"><div class="skill-bar-fill ${k === 7 ? "fill-mint" : "fill-pink"}" style="width:${Math.min(100, pct)}%"></div></div>
+        <div class="diag-metrics">
+          <span>在榜总发现 <strong>${num(m.discovered_players)} 人</strong></span>
+          <span>精确 BP 入库 <strong>${num(m.bp_exact_players)} 人</strong></span>
+          <span>Ranked/App 谱面 <strong>${num(m.catalog_maps)} 张</strong></span>
+          <span>WASM 极限预计算 <strong>${num(m.catalog_calculated)} 张</strong></span>
+          <span>双修穿透已追回 <strong>${num(m.dual_key_recovered)} 人</strong></span>
+          <span>段位记录就绪 <strong>${num(m.tracker_synced_players)} 人</strong></span>
+        </div>
+      </div>`;
+    };
+    body.innerHTML = `
+      <div class="sync-banner">
+        <div>
+          <strong>${esc(sync.phase_label || "待机")}</strong>
+          <p class="small muted">${esc(sync.current_detail || "后台单实例合规速率持续增量同步中")}</p>
+        </div>
+        <span class="api-tag">${sync.running ? "后台运行中" : "未启动"}</span>
+      </div>
+      <div class="diag-grid" style="margin-top:14px">
+        ${modeCard(7, "osu!mania 7K 全服活跃池")}
+        ${modeCard(4, "osu!mania 4K 全服活跃池")}
+      </div>
+      <p class="small muted" style="margin-top:14px;line-height:1.6">
+        准入规则：pp ≥ 80 · 90 天内活跃 · 该键位游玩 ≥ 40 把 · A 级以上成绩 ≥ 12（2,000 pp 以上 ≥ 20）。每日通过 250 国家/地区分榜目录指纹（play_count / pp / acc / ranked_score）差量锁定更新玩家，双修被挤占玩家通过全历史 most_played 与 DT 满分上界分支定界 100% 补齐。
+      </p>
+    `;
+  }
+}
+
+$("sync-open")?.addEventListener("click", async () => {
+  openDialog("sync-dialog");
+  try {
+    renderSyncStatus(await api("/api/sync/status"));
+  } catch (error) {
+    toast(errorMessage(error));
+  }
+});
+
+setInterval(async () => {
+  if (!state.token) return;
+  if ($("sync-dialog")?.open || (state.syncStatus?.running && state.syncStatus?.phase !== "standby")) {
+    try {
+      renderSyncStatus(await api("/api/sync/status"));
+    } catch {}
+  }
+}, 8000);
+
 renderPresets();
 
 async function boot() {
-  changeMode();
+  let savedKey = 7;
+  try {
+    savedKey = Number(localStorage.getItem("7khelper-key-mode")) === 4 ? 4 : 7;
+  } catch {}
+  setKeyMode(savedKey, { reloadAccount: false });
   selectView("maps");
   icons();
   try {
@@ -1968,6 +2101,7 @@ async function boot() {
     $("shutdown").hidden = !!info.hosted;
     $("storage-path").textContent = info.root;
     $("download-path").textContent = info.download_directory;
+    if (info.global_index) renderSyncStatus(info.global_index);
     await document.fonts.ready;
     Chart.defaults.font.family = "Helper Nunito";
     Chart.defaults.color = "#b5a6af";
@@ -1986,6 +2120,9 @@ async function boot() {
       : await loadPersonalResult();
     if (state.result) {
       const query = state.result.query;
+      if (query.keys === 4 || query.keys === 7) {
+        setKeyMode(query.keys, { reloadAccount: false });
+      }
       state.range[query.mode] = [query.min, query.max];
       document.querySelector(`input[name=mode][value=${query.mode}]`).checked =
         true;

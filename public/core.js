@@ -1,12 +1,25 @@
-export const STAGE_PRESETS = [
-  { id: "p0", mode: "pp", min: 0, max: 2200, label: "0 - 2,200 pp", sub: "零基础开荒" },
-  { id: "p1", mode: "pp", min: 2200, max: 4000, label: "2,200 - 4,000 pp", sub: "初级 / LN起步" },
-  { id: "p2", mode: "pp", min: 4000, max: 6000, label: "4,000 - 6,000 pp", sub: "中级进阶" },
-  { id: "p3", mode: "pp", min: 6000, max: 8500, label: "6,000 - 8,500 pp", sub: "高阶进段" },
-  { id: "p4", mode: "pp", min: 8500, max: 12000, label: "8,500 - 12,000 pp", sub: "准皆传" },
-  { id: "p5", mode: "pp", min: 12000, max: 18000, label: "12,000 - 18,000 pp", sub: "顶层高玩" },
-  { id: "top", mode: "rank", min: 1, max: 100, label: "Top 100", sub: "世界巅峰" },
-];
+export const STAGE_PRESETS_BY_KEY = {
+  7: [
+    { id: "p0", mode: "pp", min: 0, max: 2200, label: "0 - 2,200 pp", sub: "7K 零基础开荒" },
+    { id: "p1", mode: "pp", min: 2200, max: 4000, label: "2,200 - 4,000 pp", sub: "初级 / LN起步" },
+    { id: "p2", mode: "pp", min: 4000, max: 6000, label: "4,000 - 6,000 pp", sub: "中级进阶" },
+    { id: "p3", mode: "pp", min: 6000, max: 8500, label: "6,000 - 8,500 pp", sub: "高阶进段" },
+    { id: "p4", mode: "pp", min: 8500, max: 12000, label: "8,500 - 12,000 pp", sub: "准皆传" },
+    { id: "p5", mode: "pp", min: 12000, max: 18000, label: "12,000 - 18,000 pp", sub: "顶层高玩" },
+    { id: "top", mode: "rank", min: 1, max: 100, label: "Top 100", sub: "7K 世界巅峰" },
+  ],
+  4: [
+    { id: "p0", mode: "pp", min: 0, max: 2500, label: "0 - 2,500 pp", sub: "4K 零基础开荒" },
+    { id: "p1", mode: "pp", min: 2500, max: 5000, label: "2,500 - 5,000 pp", sub: "初级 / 1-5段" },
+    { id: "p2", mode: "pp", min: 5000, max: 7500, label: "5,000 - 7,500 pp", sub: "中级 / 6-8段" },
+    { id: "p3", mode: "pp", min: 7500, max: 9500, label: "7,500 - 9,500 pp", sub: "进阶 / 9-10段" },
+    { id: "p4", mode: "pp", min: 9500, max: 12000, label: "9,500 - 12,000 pp", sub: "Alpha - Gamma" },
+    { id: "p5", mode: "pp", min: 12000, max: 16500, label: "12,000 - 16,500 pp", sub: "Delta - 顶层" },
+    { id: "top", mode: "rank", min: 1, max: 100, label: "Top 100", sub: "4K 世界巅峰" },
+  ],
+};
+
+export const STAGE_PRESETS = STAGE_PRESETS_BY_KEY[7];
 
 export function sourceNumber(value) {
   return Number.isFinite(value)

@@ -19,6 +19,7 @@
 !/exact-membership-check.mjs
 !/progressive-ui-check.mjs
 !/progression-account-check.mjs
+!/global-index-check.mjs
 !/server.mjs
 !/launcher.mjs
 !/Start Helper.cmd
