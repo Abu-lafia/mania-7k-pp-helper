@@ -114,6 +114,24 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/downloads")
       return json(res, 200, downloads.status());
+    if (
+      req.method === "GET" &&
+      (url.pathname === "/api/player" || url.pathname === "/api/player/analyze")
+    ) {
+      const userQuery = url.searchParams.get("user") || "";
+      const refresh = ["1", "true"].includes(
+        (url.searchParams.get("refresh") || "").toLowerCase(),
+      );
+      const headerAuth = req.headers.authorization || "";
+      const bearerToken = headerAuth.startsWith("Bearer ")
+        ? headerAuth.slice(7).trim()
+        : "";
+      const profile = await sources.analyzePlayer(
+        { user: userQuery, refresh, bearerToken },
+        AbortSignal.timeout(45000),
+      );
+      return json(res, 200, profile);
+    }
     if (req.method === "GET" && url.pathname === "/api/image") {
       const imageUrl = new URL(url.searchParams.get("url"));
       if (
@@ -161,6 +179,20 @@ const server = http.createServer(async (req, res) => {
       const input = await body(req);
       if (url.pathname === "/api/search")
         return json(res, 202, jobs.start(input));
+      if (url.pathname === "/api/player/analyze") {
+        const profile = await sources.analyzePlayer(
+          {
+            user: input.user || "",
+            refresh: input.refresh === true,
+            bearerToken: input.bearer_token || "",
+            localReplays: Array.isArray(input.local_replays)
+              ? input.local_replays
+              : [],
+          },
+          AbortSignal.timeout(45000),
+        );
+        return json(res, 200, profile);
+      }
       if (url.pathname === "/api/cancel")
         return json(res, 200, jobs.cancel(input.id));
       if (url.pathname === "/api/downloads")

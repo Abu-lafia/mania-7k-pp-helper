@@ -1,7 +1,8 @@
 import { t, statusText, locale, initLanguage } from "./i18n.js";
-import { loadPersonalResult, savePersonalResult } from './visitor-storage.js';
+import { loadPersonalResult, savePersonalResult } from "./visitor-storage.js";
 initLanguage();
 import {
+  STAGE_PRESETS,
   histogram,
   danHistogram,
   sorted,
@@ -9,7 +10,13 @@ import {
   duration,
   flagUrl,
   danBadge,
+  styleMeta,
+  patternLabels,
+  filterTableMaps,
+  buildLadderTiers,
+  parseOsrHeader,
 } from "./core.js";
+
 const $ = (id) => document.getElementById(id);
 const esc = (value) =>
   String(value ?? "").replace(
@@ -41,6 +48,7 @@ const safeUrl = (value) => {
     return "";
   }
 };
+
 const state = {
   token: null,
   result: null,
@@ -52,11 +60,36 @@ const state = {
   bins: new Map(),
   details: new Map(),
   metric: "pp_max",
-  range: { rank: [1, 100], pp: [8500, 10000] },
+  range: { rank: [1, 100], pp: [4000, 6000] },
   polling: false,
   downloadPolling: false,
   progressJob: null,
+  mapLayout: "ladder",
+  closedTiers: new Set(),
+  filters: {
+    style: "all",
+    pattern: "all",
+    speed: "all",
+    regularDan: "",
+    lnDan: "",
+    hideOutliers: true,
+    hidePlayed: false,
+    search: "",
+  },
+  account: null,
+  accountLoading: false,
+  localReplays: [],
+  accountScoreTab: "active",
 };
+
+function playedLookupMap() {
+  const map = new Map();
+  for (const item of state.account?.played_7k || []) {
+    map.set(`${item.beatmap_id}:${item.mod}`, item);
+  }
+  return map;
+}
+
 let toastTimer;
 function toast(message) {
   $("toast").textContent = t(message);
@@ -64,6 +97,7 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").hidden = true), 6000);
 }
+
 async function api(url, body) {
   const response = await fetch(url, {
     method: body === undefined ? "GET" : "POST",
@@ -77,17 +111,20 @@ async function api(url, body) {
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
 }
+
 function errorMessage(error) {
   return error.message === "Failed to fetch"
     ? t("The local server is not reachable. Reopen Start Helper to reconnect.")
     : t(error.message);
 }
+
 function mode() {
   return document.querySelector("input[name=mode]:checked").value;
 }
+
 function rangeFill() {
   const current = mode(),
-    [low, high] = current === "rank" ? [1, 3000] : [2000, 40000],
+    [low, high] = current === "rank" ? [1, 10000] : [0, 40000],
     a = Number($("slider-min").value),
     b = Number($("slider-max").value);
   $("range-fill").style.left = `${(100 * (a - low)) / (high - low)}%`;
@@ -95,10 +132,11 @@ function rangeFill() {
   $("slider-min").style.zIndex = a >= high - 1 ? "4" : "2";
   $("slider-max").style.zIndex = "3";
 }
+
 function changeMode() {
   const current = mode(),
     rank = current === "rank",
-    [low, high] = rank ? [1, 3000] : [2000, 40000];
+    [low, high] = rank ? [1, 10000] : [0, 40000];
   const [a, b] = state.range[current];
   for (const name of ["range-min", "range-max", "slider-min", "slider-max"]) {
     $(name).min = low;
@@ -110,7 +148,7 @@ function changeMode() {
   $("range-label").textContent = rank
     ? t("World rank range")
     : t("7K performance range");
-  $("range-caption").textContent = rank ? "#1 - #3,000" : "2,000 - 40,000 pp";
+  $("range-caption").textContent = rank ? "#1 - #10,000" : "0 - 40,000 pp";
   $("limit-min").textContent = num(low);
   $("limit-max").textContent = num(high);
   $("slider-min").setAttribute(
@@ -123,10 +161,55 @@ function changeMode() {
   );
   $("form-error").hidden = true;
   rangeFill();
+  syncPresetHighlight();
 }
+
+function renderPresets() {
+  const host = $("preset-buttons");
+  if (!host) return;
+  host.innerHTML = STAGE_PRESETS.map(
+    (p) =>
+      `<button type="button" class="preset-chip" data-preset="${p.id}"><strong>${esc(p.label)}</strong><span>${esc(p.sub)}</span></button>`,
+  ).join("");
+  host.onclick = (event) => {
+    const btn = event.target.closest("[data-preset]");
+    if (!btn) return;
+    const preset = STAGE_PRESETS.find((x) => x.id === btn.dataset.preset);
+    if (!preset) return;
+    applySearchRange(preset.mode, preset.min, preset.max, true);
+  };
+}
+
+function syncPresetHighlight() {
+  const host = $("preset-buttons");
+  if (!host) return;
+  const curMode = mode();
+  const min = Number($("range-min").value);
+  const max = Number($("range-max").value);
+  host.querySelectorAll("[data-preset]").forEach((btn) => {
+    const p = STAGE_PRESETS.find((x) => x.id === btn.dataset.preset);
+    btn.classList.toggle(
+      "active",
+      !!p && p.mode === curMode && p.min === min && p.max === max,
+    );
+  });
+}
+
+async function applySearchRange(targetMode, min, max, autoSubmit = false) {
+  state.range[targetMode] = [min, max];
+  const radio = document.querySelector(`input[name=mode][value=${targetMode}]`);
+  if (radio) radio.checked = true;
+  changeMode();
+  selectView("maps");
+  if (autoSubmit && !state.job) {
+    await triggerSearch(targetMode, min, max, $("refresh").checked);
+  }
+}
+
 document
   .querySelectorAll("input[name=mode]")
   .forEach((input) => input.addEventListener("change", changeMode));
+
 for (const side of ["min", "max"]) {
   $(`slider-${side}`).addEventListener("input", () => {
     let value = Number($(`slider-${side}`).value),
@@ -139,6 +222,7 @@ for (const side of ["min", "max"]) {
       Number($("range-max").value),
     ];
     rangeFill();
+    syncPresetHighlight();
   });
   $(`range-${side}`).addEventListener("input", () => {
     const input = $(`range-${side}`);
@@ -149,16 +233,16 @@ for (const side of ["min", "max"]) {
         Number($("range-max").value),
       ];
       rangeFill();
+      syncPresetHighlight();
     }
   });
 }
-$("search-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const min = Number($("range-min").value),
-    max = Number($("range-max").value);
+
+async function triggerSearch(searchMode, min, max, refresh = false) {
   if (min > max) {
-    $("form-error").textContent =
-      t("The minimum must be less than or equal to the maximum.");
+    $("form-error").textContent = t(
+      "The minimum must be less than or equal to the maximum.",
+    );
     $("form-error").hidden = false;
     return;
   }
@@ -166,15 +250,16 @@ $("search-form").addEventListener("submit", async (event) => {
   $("search-button").disabled = true;
   try {
     const job = await api("/api/search", {
-      mode: mode(),
+      mode: searchMode,
       min,
       max,
-      refresh: $("refresh").checked,
+      refresh,
     });
     state.job = job.id;
     state.resultRevision = null;
     state.selected.clear();
     state.tables.clear();
+    state.closedTiers.clear();
     showProgress(job);
     watchJob();
   } catch (error) {
@@ -182,7 +267,18 @@ $("search-form").addEventListener("submit", async (event) => {
     $("form-error").hidden = false;
     $("search-button").disabled = false;
   }
+}
+
+$("search-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await triggerSearch(
+    mode(),
+    Number($("range-min").value),
+    Number($("range-max").value),
+    $("refresh").checked,
+  );
 });
+
 $("cancel-search").addEventListener("click", async () => {
   if (!state.job) return;
   $("cancel-search").disabled = true;
@@ -193,6 +289,7 @@ $("cancel-search").addEventListener("click", async () => {
     $("cancel-search").disabled = false;
   }
 });
+
 function showProgress(job) {
   state.progressJob = { ...job, received_at: Date.now() };
   $("progress-section").hidden = false;
@@ -220,6 +317,7 @@ function showProgress(job) {
   if (job.status === "running") $("search-button").disabled = true;
   renderTiming();
 }
+
 function renderTiming() {
   const job = state.progressJob;
   if (!job) return;
@@ -235,13 +333,15 @@ function renderTiming() {
         : Number.isFinite(job.estimated_remaining_ms)
           ? `~ ${duration(Math.max(1000, job.estimated_remaining_ms - since))}`
           : t("Estimating...");
-  $("progress-remaining").title =
-    t("Approximate full-search time; updated as cache hits, map counts and response times become known.");
+  $("progress-remaining").title = t(
+    "Approximate full-search time; updated as cache hits, map counts and response times become known.",
+  );
   $("progress-cache").textContent = job.metrics
     ? `${num(job.metrics.cache_hits)} ${t("cached")} / ${num(job.metrics.requests)} ${t("requests")}`
     : "";
 }
 setInterval(renderTiming, 1000);
+
 async function watchJob() {
   if (state.polling) return;
   state.polling = true;
@@ -249,10 +349,15 @@ async function watchJob() {
     while (state.job) {
       const job = await api(`/api/jobs/${state.job}`);
       showProgress(job);
-      if (job.status === 'running' && job.has_result && state.resultRevision !== job.result_revision) {
-        const result = await api('/api/results/latest');
+      if (
+        job.status === "running" &&
+        job.has_result &&
+        state.resultRevision !== job.result_revision
+      ) {
+        const result = await api("/api/results/latest");
         if (result?.id === state.job) {
-          state.result = result; state.resultRevision = job.result_revision;
+          state.result = result;
+          state.resultRevision = job.result_revision;
           void savePersonalResult(result);
           renderResult(true);
         }
@@ -281,6 +386,7 @@ async function watchJob() {
     state.polling = false;
   }
 }
+
 function selectView(view) {
   state.view = view;
   document
@@ -291,36 +397,847 @@ function selectView(view) {
         String(button.dataset.view === view),
       ),
     );
-  for (const name of ["players", "dans", "maps"])
-    $(`view-${name}`).hidden = name !== view;
+  for (const name of ["players", "dans", "maps", "account"]) {
+    const panel = $(`view-${name}`);
+    if (panel) panel.hidden = name !== view;
+  }
   requestAnimationFrame(() => {
     for (const chart of state.charts.values()) chart.resize();
   });
 }
+
 document
   .querySelectorAll("[data-view]")
   .forEach((button) =>
     button.addEventListener("click", () => selectView(button.dataset.view)),
   );
+
 document.querySelector(".tabs").addEventListener("keydown", (event) => {
   if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
   event.preventDefault();
-  const views = ["players", "dans", "maps"];
+  const views = ["maps", "account", "players", "dans"];
   selectView(
     views[
-      (views.indexOf(state.view) + (event.key === "ArrowRight" ? 1 : 2)) % 3
+      (views.indexOf(state.view) +
+        (event.key === "ArrowRight" ? 1 : views.length - 1)) %
+        views.length
     ],
   );
   $(`tab-${state.view}`).focus();
 });
+
+// ========================
+// Lookup Table Filter Controls & 0.25★ Ladder
+// ========================
+function syncFilterUI() {
+  document.querySelectorAll("[data-map-layout]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mapLayout === state.mapLayout);
+  });
+  document.querySelectorAll("[data-filter-style]").forEach((btn) => {
+    btn.classList.toggle(
+      "active",
+      btn.dataset.filterStyle === state.filters.style,
+    );
+  });
+  document.querySelectorAll("[data-filter-pattern]").forEach((btn) => {
+    btn.classList.toggle(
+      "active",
+      btn.dataset.filterPattern === state.filters.pattern,
+    );
+  });
+  document.querySelectorAll("[data-filter-speed]").forEach((btn) => {
+    btn.classList.toggle(
+      "active",
+      btn.dataset.filterSpeed === state.filters.speed,
+    );
+  });
+  if ($("filter-clean")) $("filter-clean").checked = state.filters.hideOutliers;
+  if ($("filter-unplayed")) {
+    $("filter-unplayed").disabled = !state.account;
+    $("filter-unplayed").checked = !!state.account && state.filters.hidePlayed;
+  }
+  if ($("ladder-section"))
+    $("ladder-section").hidden = state.mapLayout !== "ladder";
+  if ($("frequency-table"))
+    $("frequency-table").hidden = state.mapLayout !== "table";
+}
+
+function populateDanCohortFilters(players = []) {
+  for (const [side, selectId, anyText] of [
+    ["regular", "filter-regular-dan", t("Any Regular dan")],
+    ["ln", "filter-ln-dan", t("Any LN dan")],
+  ]) {
+    const sel = $(selectId);
+    if (!sel) continue;
+    const prev = state.filters[side === "regular" ? "regularDan" : "lnDan"];
+    const bins = danHistogram(players, side);
+    sel.innerHTML =
+      `<option value="">${esc(anyText)}</option>` +
+      bins
+        .map(
+          (b) =>
+            `<option value="${esc(b.label)}" ${b.label === prev ? "selected" : ""}>${side === "ln" ? "LN" : t("Regular")} ${esc(b.label)} (${b.rows.length})</option>`,
+        )
+        .join("");
+    if (prev && !bins.some((b) => b.label === prev)) {
+      state.filters[side === "regular" ? "regularDan" : "lnDan"] = "";
+    }
+  }
+}
+
+function currentFilteredMaps() {
+  if (!state.result) return [];
+  return filterTableMaps(
+    state.result.maps,
+    state.filters,
+    state.result.query,
+    playedLookupMap(),
+    state.result.players,
+  );
+}
+
+function renderMapViews() {
+  if (!state.result) return;
+  syncFilterUI();
+  const filteredMaps = currentFilteredMaps();
+  const totalMaps = state.result.maps.length;
+  if ($("filter-summary")) {
+    $("filter-summary").textContent = `${num(filteredMaps.length)} / ${num(totalMaps)} ${t("entries")}`;
+  }
+  createTable("frequency-table", filteredMaps, "maps", { bulk: true });
+  renderLadder(filteredMaps);
+}
+
+function renderLadder(maps) {
+  const host = $("ladder-host");
+  if (!host) return;
+  const tiers = buildLadderTiers(maps, 0.25);
+  if (!tiers.length) {
+    host.innerHTML = `<div class="empty-table">${esc(t("No beatmaps to rank"))}</div>`;
+    updateLadderSelectionBar();
+    return;
+  }
+  const played = playedLookupMap();
+  const poolSize = state.result?.summary?.players || 1;
+
+  host.innerHTML = tiers
+    .map((tier) => {
+      const isOpen = !state.closedTiers.has(tier.key);
+      const tierSelectedCount = tier.maps.filter((m) =>
+        state.selected.has(m.key),
+      ).length;
+      const allTierSelected =
+        tier.maps.length > 0 && tierSelectedCount === tier.maps.length;
+      return `<details class="ladder-tier ${tier.pending ? "tier-pending" : ""}" data-tier-key="${esc(tier.key)}" ${isOpen ? "open" : ""}>
+        <summary class="ladder-tier-header">
+          <div class="tier-left">
+            <span class="tier-star-badge">${esc(tier.label)}</span>
+            <span class="tier-count">${num(tier.maps.length)} ${t("entries")}</span>
+            ${tier.pp_median != null ? `<span class="tier-meta">实得中位 <strong>${num(tier.pp_median, 0)} pp</strong></span>` : ""}
+            ${tier.acc_median != null ? `<span class="tier-meta">均准 <strong>${num(tier.acc_median, 1)}%</strong></span>` : ""}
+            ${tier.nps_median != null ? `<span class="tier-meta">密度 <strong>${num(tier.nps_median, 1)} NPS</strong></span>` : ""}
+          </div>
+          <div class="tier-right">
+            <label class="tier-select-all" onclick="event.stopPropagation()">
+              <input type="checkbox" class="select-tier" data-tier="${esc(tier.key)}" ${allTierSelected ? "checked" : ""} />
+              <span>全选本档</span>
+            </label>
+          </div>
+        </summary>
+        <div class="ladder-rows">
+          ${tier.maps
+            .map((map) => renderLadderRow(map, played.get(`${map.beatmap_id}:${map.mod}`), poolSize))
+            .join("")}
+        </div>
+      </details>`;
+    })
+    .join("");
+
+  host.querySelectorAll(".ladder-tier").forEach((det) => {
+    det.addEventListener("toggle", () => {
+      if (det.open) state.closedTiers.delete(det.dataset.tierKey);
+      else state.closedTiers.add(det.dataset.tierKey);
+    });
+  });
+
+  updateLadderSelectionBar();
+  icons();
+}
+
+function renderStyleAndPatterns(map) {
+  const sm = styleMeta(map);
+  const pLabels = patternLabels(map);
+  const npsChip = Number.isFinite(map.nps)
+    ? `<span class="pattern-chip nps-chip" title="平均密度 ${num(map.nps, 1)} NPS / 2秒峰值 ${num(map.peak_nps, 1)} NPS">${num(map.nps, 1)} NPS</span>`
+    : "";
+  return `<div class="style-cluster">
+    <span class="style-badge ${sm.cls}">${esc(sm.label)}${sm.pct != null ? ` ${sm.pct}%` : ""}</span>
+    ${pLabels.map((p) => `<span class="pattern-chip">${esc(p.text)}</span>`).join("")}
+    ${npsChip}
+  </div>`;
+}
+
+function renderLadderRow(map, myPlay, poolSize) {
+  const rate = { HT: 0.75, NM: 1, DT: 1.5 }[map.mod] || 1;
+  const seconds = Math.round((map.length || 0) / rate);
+  const ratio = poolSize ? ((map.frequency || 0) / poolSize) * 100 : 0;
+  const checked = state.selected.has(map.key);
+  const playedBadge = myPlay
+    ? `<span class="played-badge" title="你已打过此谱面">✓ 已进库${myPlay.pp ? ` ${num(myPlay.pp, 0)}pp` : ""}${myPlay.acc ? ` · ${num(myPlay.acc, 1)}%` : ""}</span>`
+    : "";
+
+  return `<div class="ladder-row ${checked ? "selected-row" : ""} ${myPlay ? "is-played" : ""}">
+    <div class="ladder-check">
+      <input type="checkbox" class="select-row" data-key="${esc(map.key)}" aria-label="Select ${esc(map.title)}" ${checked ? "checked" : ""} />
+    </div>
+    <div class="map-cell">
+      <img class="map-cover" src="${esc(safeUrl(map.cover))}" alt="" loading="lazy" />
+      <div class="map-copy">
+        <div class="artist">${esc(map.artist)} ${playedBadge}</div>
+        <a href="${esc(map.osu_url)}" target="_blank" rel="noreferrer">${esc(map.title)}</a>
+        <div class="difficulty">[${esc(map.difficulty)}] <span class="creator">by ${esc(map.creator)} · ${num(map.bpm * rate, 0)} BPM · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}</span></div>
+      </div>
+    </div>
+    <div class="ladder-style">${renderStyleAndPatterns(map)}</div>
+    <div class="ladder-speed">
+      <span class="speed-badge speed-${map.mod}">${map.mod === "DT" ? "DT/NC" : map.mod}</span>
+      <strong class="star-value">${num(map.stars, 2)}★</strong>
+    </div>
+    <div class="ladder-pp">
+      <div class="achieved-pp">${map.pp_median != null ? `实得 <strong>${num(map.pp_median, 0)}</strong> pp` : map.pp_96 != null ? `96% <strong>${num(map.pp_96, 0)}</strong> pp` : "--"}</div>
+      <div class="pp-benchmarks">${map.acc_median != null ? `均准 ${num(map.acc_median, 1)}% · ` : ""}${map.pp_98 != null ? `98% ${num(map.pp_98, 0)}` : ""} / SS ${num(map.pp_max, 0)}</div>
+    </div>
+    <div class="ladder-freq">
+      <span class="freq-number">${num(map.frequency)}人</span>
+      <span class="freq-percent">${num(ratio, 1)}%</span>
+    </div>
+    <div class="download-links">
+      <a class="download-link" href="${esc(map.download_osu)}" target="_blank" rel="noreferrer" title="${t("osu! no-video download")}">${icon("download")}osu!</a>
+      <a class="download-link" href="${esc(map.download_sayo)}" target="_blank" rel="noreferrer" title="${t("SayoBot no-video download")}">${icon("download")}Sayo</a>
+    </div>
+  </div>`;
+}
+
+function updateLadderSelectionBar() {
+  if ($("ladder-selection-count")) {
+    $("ladder-selection-count").textContent = `${num(state.selected.size)} ${t("selected")}`;
+  }
+  if ($("ladder-batch-download")) {
+    $("ladder-batch-download").disabled = !state.selected.size;
+  }
+}
+
+$("table-controls")?.addEventListener("click", (event) => {
+  const layoutBtn = event.target.closest("[data-map-layout]");
+  if (layoutBtn) {
+    state.mapLayout = layoutBtn.dataset.mapLayout;
+    renderMapViews();
+    return;
+  }
+  const styleBtn = event.target.closest("[data-filter-style]");
+  if (styleBtn) {
+    state.filters.style = styleBtn.dataset.filterStyle;
+    renderMapViews();
+    return;
+  }
+  const patternBtn = event.target.closest("[data-filter-pattern]");
+  if (patternBtn) {
+    state.filters.pattern = patternBtn.dataset.filterPattern;
+    renderMapViews();
+    return;
+  }
+  const speedBtn = event.target.closest("[data-filter-speed]");
+  if (speedBtn) {
+    state.filters.speed = speedBtn.dataset.filterSpeed;
+    renderMapViews();
+  }
+});
+
+$("filter-regular-dan")?.addEventListener("change", (e) => {
+  state.filters.regularDan = e.target.value;
+  renderMapViews();
+});
+$("filter-ln-dan")?.addEventListener("change", (e) => {
+  state.filters.lnDan = e.target.value;
+  renderMapViews();
+});
+$("filter-clean")?.addEventListener("change", (e) => {
+  state.filters.hideOutliers = e.target.checked;
+  renderMapViews();
+});
+$("filter-unplayed")?.addEventListener("change", (e) => {
+  state.filters.hidePlayed = e.target.checked;
+  renderMapViews();
+});
+$("filter-reset")?.addEventListener("click", () => {
+  Object.assign(state.filters, {
+    style: "all",
+    pattern: "all",
+    speed: "all",
+    regularDan: "",
+    lnDan: "",
+    hideOutliers: true,
+    hidePlayed: false,
+    search: "",
+  });
+  if ($("ladder-search")) $("ladder-search").value = "";
+  if ($("filter-regular-dan")) $("filter-regular-dan").value = "";
+  if ($("filter-ln-dan")) $("filter-ln-dan").value = "";
+  renderMapViews();
+});
+
+$("ladder-search")?.addEventListener("input", (e) => {
+  state.filters.search = e.target.value;
+  renderLadder(currentFilteredMaps());
+});
+$("ladder-expand-all")?.addEventListener("click", () => {
+  state.closedTiers.clear();
+  $("ladder-host")
+    ?.querySelectorAll(".ladder-tier")
+    .forEach((d) => (d.open = true));
+});
+$("ladder-collapse-all")?.addEventListener("click", () => {
+  $("ladder-host")
+    ?.querySelectorAll(".ladder-tier")
+    .forEach((d) => {
+      state.closedTiers.add(d.dataset.tierKey);
+      d.open = false;
+    });
+});
+$("ladder-batch-download")?.addEventListener("click", startDownloads);
+$("ladder-host")?.addEventListener("change", (event) => {
+  if (event.target.matches(".select-row")) {
+    const key = event.target.dataset.key;
+    if (event.target.checked) state.selected.add(key);
+    else state.selected.delete(key);
+    refreshSelections();
+  }
+  if (event.target.matches(".select-tier")) {
+    const tierEl = event.target.closest(".ladder-tier");
+    tierEl?.querySelectorAll(".select-row").forEach((cb) => {
+      cb.checked = event.target.checked;
+      if (event.target.checked) state.selected.add(cb.dataset.key);
+      else state.selected.delete(cb.dataset.key);
+    });
+    refreshSelections();
+  }
+});
+
+// ========================
+// Deep Account Reader & Analyzer UI
+// ========================
+$("account-advanced-toggle")?.addEventListener("click", () => {
+  const adv = $("account-advanced");
+  if (adv) adv.hidden = !adv.hidden;
+});
+
+$("osr-input")?.addEventListener("change", async (event) => {
+  const files = [...(event.target.files || [])].slice(0, 25);
+  const parsed = [];
+  let nonMania = 0;
+  for (const file of files) {
+    try {
+      const buf = await file.arrayBuffer();
+      const header = parseOsrHeader(buf);
+      if (header.mode === 3 && header.checksum) {
+        parsed.push({ ...header, filename: file.name });
+      } else {
+        nonMania++;
+      }
+    } catch {}
+  }
+  state.localReplays = parsed;
+  if ($("osr-status")) {
+    $("osr-status").textContent = parsed.length
+      ? `已解析 ${parsed.length} 个 Mania .osr 回放${parsed[0]?.player ? ` (${parsed[0].player})` : ""}${nonMania ? ` · 忽略 ${nonMania} 个非 Mania` : ""}`
+      : t("No .osr selected");
+  }
+  if (!$("account-input").value.trim() && parsed[0]?.player) {
+    $("account-input").value = parsed[0].player;
+  }
+});
+
+$("account-clear")?.addEventListener("click", () => {
+  state.account = null;
+  state.localReplays = [];
+  state.filters.hidePlayed = false;
+  if ($("account-input")) $("account-input").value = "";
+  if ($("osr-input")) $("osr-input").value = "";
+  if ($("osr-status")) $("osr-status").textContent = t("No .osr selected");
+  if ($("account-clear")) $("account-clear").hidden = true;
+  if ($("account-mini")) $("account-mini").hidden = true;
+  if ($("account-badge")) $("account-badge").textContent = "";
+  try {
+    localStorage.removeItem("7khelper-last-user");
+  } catch {}
+  renderAccountDashboard();
+  if (state.result) renderMapViews();
+});
+
+async function runAccountAnalysis({ refresh = false, switchTab = true } = {}) {
+  const user = $("account-input")?.value.trim() || "";
+  const bearerToken = $("account-token")?.value.trim() || "";
+  if (!user && !state.localReplays.length) {
+    toast(t("Enter an osu! username or user ID."));
+    return;
+  }
+  state.accountLoading = true;
+  const btn = $("account-submit");
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `${icon("loader")} ${esc(t("Analyzing..."))}`;
+    icons();
+  }
+  try {
+    let data;
+    if (bearerToken || state.localReplays.length || state.token) {
+      if (bearerToken || state.localReplays.length) {
+        data = await api("/api/player/analyze", {
+          user,
+          refresh,
+          bearer_token: bearerToken,
+          local_replays: state.localReplays,
+        });
+      } else {
+        data = await api(
+          `/api/player/analyze?user=${encodeURIComponent(user)}${refresh ? "&refresh=1" : ""}`,
+        );
+      }
+    } else {
+      data = await api(
+        `/api/player/analyze?user=${encodeURIComponent(user)}${refresh ? "&refresh=1" : ""}`,
+      );
+    }
+    state.account = data;
+    if (user) {
+      try {
+        localStorage.setItem("7khelper-last-user", user);
+      } catch {}
+    }
+    if ($("account-clear")) $("account-clear").hidden = false;
+    if ($("account-badge"))
+      $("account-badge").textContent = data.deep?.counts?.unique_7k_analyzed
+        ? String(data.deep.counts.unique_7k_analyzed)
+        : "✓";
+    renderAccountMini();
+    renderAccountDashboard();
+    if (state.result) renderMapViews();
+    if (switchTab) selectView("account");
+  } catch (error) {
+    toast(errorMessage(error));
+  } finally {
+    state.accountLoading = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `${icon("sparkles")} ${esc(t("Analyze account"))}`;
+      icons();
+    }
+  }
+}
+
+$("account-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await runAccountAnalysis({ refresh: false, switchTab: true });
+});
+
+async function executePrescription(prescId) {
+  const presc = state.account?.deep?.prescriptions?.find(
+    (p) => p.id === prescId,
+  );
+  if (!presc) return;
+  Object.assign(state.filters, {
+    style: presc.filters.style || "all",
+    pattern: presc.filters.pattern || "all",
+    speed: presc.filters.speed || "all",
+    regularDan: "",
+    lnDan: "",
+    hideOutliers: presc.filters.hideOutliers !== false,
+    hidePlayed: !!presc.filters.hidePlayed,
+    search: "",
+  });
+  state.mapLayout = "ladder";
+  await applySearchRange(presc.mode, presc.min, presc.max, true);
+  if (state.result) renderMapViews();
+}
+
+function renderAccountMini() {
+  const host = $("account-mini");
+  const acc = state.account;
+  if (!host || !acc) {
+    if (host) host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  const avatar = safeUrl(acc.avatar || `https://a.ppy.sh/${acc.id}`);
+  const prescs = acc.deep?.prescriptions || [];
+  const apiLink = acc.username
+    ? `/api/player/analyze?user=${encodeURIComponent(acc.id || acc.username)}`
+    : "";
+  host.innerHTML = `
+    <div class="mini-profile">
+      ${avatar ? `<img class="avatar" src="${esc(avatar)}" alt="" />` : ""}
+      <div>
+        <strong>${esc(acc.username)}</strong>
+        <span class="mini-stats">
+          7K <b>${num(acc.pp, 0)} pp</b>${acc.profile_rank ? ` (#${num(acc.profile_rank)})` : ""}
+          ${acc.pp_4k ? ` · 4K ${num(acc.pp_4k, 0)} pp` : ""}
+          ${acc.regular ? ` · 常规 <b>${esc(acc.regular.label)}</b>` : ""}
+          ${acc.ln ? ` · LN <b class="mint-text">${esc(acc.ln.label)}</b>` : ""}
+          · 已解析 <b>${num(acc.deep?.counts?.unique_7k_analyzed || 0)}</b> 首 7K 成绩
+        </span>
+      </div>
+    </div>
+    <div class="mini-actions">
+      <button type="button" class="secondary compact" data-account-open="report">${icon("scan-search")}深度诊断报告</button>
+      ${prescs
+        .slice(0, 3)
+        .map(
+          (p) =>
+            `<button type="button" class="secondary compact accent-pill" data-presc="${esc(p.id)}">${esc(p.title)}</button>`,
+        )
+        .join("")}
+      ${apiLink ? `<a class="secondary compact" href="${esc(apiLink)}" target="_blank" rel="noreferrer" title="打开原始 JSON API 接口">${icon("braces")}JSON API</a>` : ""}
+    </div>
+  `;
+  host.onclick = (event) => {
+    if (event.target.closest("[data-account-open]")) {
+      selectView("account");
+      return;
+    }
+    const pBtn = event.target.closest("[data-presc]");
+    if (pBtn) void executePrescription(pBtn.dataset.presc);
+  };
+  icons();
+}
+
+function renderAccountDashboard() {
+  const host = $("account-dashboard");
+  if (!host) return;
+  const acc = state.account;
+  if (!acc || !acc.deep) {
+    host.innerHTML = `<div class="empty-table account-empty">
+      <h3>${esc(t("No account loaded yet"))}</h3>
+      <p class="muted small">${esc(t("Enter your osu! username / ID above or import local .osr replays to inspect Top 200 BPs, recent practice runs, buried 7K records, 320:300 ratio, LN tail leak diagnostics and 1-click progression tables."))}</p>
+    </div>`;
+    return;
+  }
+
+  const d = acc.deep;
+  const c = d.counts;
+  const sb = d.style_breakdown;
+  const avatar = safeUrl(acc.avatar || `https://a.ppy.sh/${acc.id}`);
+  const flag = flagUrl(acc.country);
+  const apiUrl = `${location.origin}/api/player/analyze?user=${encodeURIComponent(acc.id || acc.username)}`;
+
+  const styleCard = (title, toneClass, bucket, subNote) => `
+    <div class="diag-card ${toneClass}">
+      <div class="diag-card-head">
+        <h4>${esc(title)}</h4>
+        <span class="small muted">${num(bucket.count)} 首样本</span>
+      </div>
+      <div class="diag-main-num">${bucket.equiv_total_pp ? `~${num(bucket.equiv_total_pp)} pp` : "暂无代表作"}</div>
+      <div class="diag-sub">${esc(subNote)}${bucket.top_avg_pp ? ` · Top5 均 ${num(bucket.top_avg_pp)} pp` : ""}</div>
+      <div class="diag-metrics">
+        <span>中位星级 <strong>${bucket.median_stars != null ? `${num(bucket.median_stars, 2)}★` : "--"}</strong></span>
+        <span>中位准度 <strong>${bucket.median_acc != null ? `${num(bucket.median_acc, 2)}%` : "--"}</strong></span>
+        <span>彩黄比 320:300 <strong>${bucket.avg_pa_ratio != null ? `${num(bucket.avg_pa_ratio, 2)}:1` : "--"}</strong></span>
+        <span>200/100 掉准 <strong>${bucket.avg_good_leak != null ? `${num(bucket.avg_good_leak, 2)}%` : "--"}</strong></span>
+      </div>
+    </div>`;
+
+  const scoreTabRows =
+    state.accountScoreTab === "recent"
+      ? d.recent_scores
+      : state.accountScoreTab === "most_played"
+        ? d.most_played_7k
+        : d.active_scores;
+
+  host.innerHTML = `
+    <div class="account-hero">
+      <div class="hero-profile">
+        ${avatar ? `<img class="hero-avatar" src="${esc(avatar)}" alt="" />` : ""}
+        <div>
+          <div class="hero-name-row">
+            <h2><a href="https://osu.ppy.sh/users/${acc.id}/mania" target="_blank" rel="noreferrer">${esc(acc.username)}</a></h2>
+            ${flag ? `<img class="country-flag" src="${esc(safeUrl(flag))}" alt="${esc(acc.country)}" />` : ""}
+            <span class="api-tag">${acc.api_powered ? "osu! API v2 + WASM 深度取证" : "公开主页解析"}</span>
+          </div>
+          <div class="hero-kpis">
+            <span>7K <strong>${num(acc.pp, 2)} pp</strong>${acc.profile_rank ? ` (#${num(acc.profile_rank)})` : ""}</span>
+            ${acc.pp_4k ? `<span>4K <strong>${num(acc.pp_4k, 2)} pp</strong>${acc.rank_4k ? ` (#${num(acc.rank_4k)})` : ""}</span>` : ""}
+            ${acc.accuracy != null ? `<span>总准度 <strong>${num(acc.accuracy, 2)}%</strong></span>` : ""}
+            ${acc.play_time_hours ? `<span>Mania 时长 <strong>${num(acc.play_time_hours, 1)}h</strong></span>` : ""}
+          </div>
+          <div class="hero-coverage small muted">
+            扫描范围：总 Mania BP 前 ${num(c.total_mania_bps_checked)}（7K ${num(c.mania_7k_bps)} 首 / 4K ${num(c.mania_4k_bps)} 首）
+            · 常打谱面追回 ${num(c.recovered_7k_scores)} 首
+            · 近期 7K 练习 ${num(c.recent_7k_plays)} 把（过关 ${num(c.recent_7k_passed)} / 失败 ${num(c.recent_7k_failed)}）
+            ${c.local_replays_analyzed ? ` · 本地 .osr ${num(c.local_replays_analyzed)} 把` : ""}
+            · 客户端：Stable ${num(d.client_breakdown.stable)} / Lazer(CL) ${num(d.client_breakdown.lazer_cl)} / Lazer(V2) ${num(d.client_breakdown.lazer_v2)}
+          </div>
+        </div>
+      </div>
+      <div class="hero-right">
+        <div class="hero-dans">
+          <div><span class="small muted">7K 常规</span>${danCell(acc.regular, "regular")}</div>
+          <div><span class="small muted">7K LN</span>${danCell(acc.ln, "ln")}</div>
+        </div>
+        <div class="hero-buttons">
+          <button type="button" class="secondary compact" id="acc-refresh-live">${icon("refresh-cw")}实时重扫</button>
+          <button type="button" class="secondary compact" id="acc-copy-api" data-api-url="${esc(apiUrl)}">${icon("link")}复制 API 接口</button>
+          <button type="button" class="secondary compact" id="acc-export-json">${icon("download")}导出 JSON</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="account-block">
+      <div class="block-head">
+        <h3>一键跳转个人专属 0.25★ 阶梯查表</h3>
+        <span class="small muted">根据你的纯米/LN 真实单曲水平自动对齐分段与键型过滤</span>
+      </div>
+      <div class="prescription-grid">
+        ${d.prescriptions
+          .map(
+            (p) => `<button type="button" class="prescription-card" data-presc="${esc(p.id)}">
+              <div class="presc-top">
+                <strong>${esc(p.title)}</strong>
+                <span class="presc-badge">${esc(p.badge)}</span>
+              </div>
+              <p>${esc(p.description)}</p>
+              <span class="presc-cta">立即生成此阶梯表 →</span>
+            </button>`,
+          )
+          .join("")}
+      </div>
+    </section>
+
+    <section class="account-block">
+      <div class="block-head">
+        <h3>纯米 vs 混合 vs 面条 实测三维战力拆解</h3>
+        <span class="small muted">基于 .osu 精确 LN 占比与单曲 320:300 / 200 判定取证</span>
+      </div>
+      <div class="diag-grid">
+        ${styleCard("纯米战力 (Rice <12% LN)", "tone-rice", sb.rice, "单发乱打 / 和弦 / 纵连")}
+        ${styleCard("少面/混合战力 (12%-40% LN)", "tone-hybrid", sb.hybrid, "短按混合 / 切分协调")}
+        ${styleCard("面条战力 (LN ≥40%)", "tone-ln", sb.ln, "长押保持 / 面尾释放")}
+      </div>
+    </section>
+
+    <div class="account-two-col">
+      <section class="account-block">
+        <div class="block-head">
+          <h3>深度诊断与偏科定位</h3>
+        </div>
+        <div class="findings-list">
+          ${d.findings
+            .map(
+              (f) => `<div class="finding-item finding-${esc(f.tone)}">
+                <strong>${esc(f.title)}</strong>
+                <p>${esc(f.detail)}</p>
+              </div>`,
+            )
+            .join("")}
+        </div>
+      </section>
+
+      <section class="account-block">
+        <div class="block-head">
+          <h3>Mania Tracker 7K 六维子技术栈</h3>
+          <span class="small muted">${acc.tracker_4k?.regular ? `对比 4K：常规 ${esc(acc.tracker_4k.regular.label)}${acc.tracker_4k.ln ? ` / LN ${esc(acc.tracker_4k.ln.label)}` : ""}` : "细分段位评估"}</span>
+        </div>
+        ${
+          d.skill_items.length
+            ? `<div class="skill-bars">
+                ${d.skill_items
+                  .map((sk) => {
+                    const pct = Math.min(100, Math.max(6, (sk.dan.rating / 13) * 100));
+                    return `<div class="skill-bar-row">
+                      <div class="skill-bar-meta">
+                        <span>${esc(sk.label)}</span>
+                        <strong>${esc(sk.dan.label)} <small class="muted">(${num(sk.dan.rating, 2)})</small></strong>
+                      </div>
+                      <div class="skill-bar-track"><div class="skill-bar-fill ${sk.id.startsWith("ln") ? "fill-mint" : "fill-pink"}" style="width:${pct}%"></div></div>
+                    </div>`;
+                  })
+                  .join("")}
+              </div>`
+            : `<div class="empty-inline muted small">Mania Tracker 暂无该账号的 7K 细分技术栈记录（需积累更多 7K Ranked 成绩）。</div>`
+        }
+      </section>
+    </div>
+
+    ${
+      d.refarm_targets.length
+        ? `<section class="account-block">
+            <div class="block-head">
+              <h3>旧图提准吃分潜力榜（最快涨分 Top ${num(d.refarm_targets.length)}）</h3>
+              <span class="small muted">你已经会打的在库 7K 谱面：清理少量 Miss / 200 即可直接暴涨单曲 pp</span>
+            </div>
+            <div class="table-scroll">
+              <table class="map-table compact-map-table">
+                <thead>
+                  <tr>
+                    <th>谱面</th>
+                    <th>米面</th>
+                    <th>倍速 / 星级</th>
+                    <th class="numeric">当前成绩</th>
+                    <th class="numeric">提准目标</th>
+                    <th class="numeric">潜在涨幅</th>
+                    <th>下载</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${d.refarm_targets
+                    .map((tItem) => {
+                      const sm = styleMeta(tItem);
+                      return `<tr>
+                        <td><a href="${esc(tItem.osu_url)}" target="_blank" rel="noreferrer"><strong>${esc(tItem.title)}</strong></a> <span class="muted small">[${esc(tItem.difficulty)}]</span></td>
+                        <td><span class="style-badge ${sm.cls}">${esc(sm.label)}${sm.pct != null ? ` ${sm.pct}%` : ""}</span></td>
+                        <td><span class="speed-badge speed-${tItem.mod}">${tItem.mod}</span> <span class="star-value">${num(tItem.stars, 2)}★</span></td>
+                        <td class="numeric">${num(tItem.current_acc, 2)}% · <strong>${num(tItem.current_pp)} pp</strong>${tItem.miss_count ? ` <span class="muted small">(${tItem.miss_count}m)</span>` : ""}</td>
+                        <td class="numeric">${num(tItem.target_acc, 1)}% → <strong>${num(tItem.target_pp)} pp</strong></td>
+                        <td class="numeric gain-cell">+${num(tItem.gain_pp)} pp</td>
+                        <td><a class="download-link" href="${esc(tItem.download_sayo)}" target="_blank" rel="noreferrer">Sayo</a></td>
+                      </tr>`;
+                    })
+                    .join("")}
+                </tbody>
+              </table>
+            </div>
+          </section>`
+        : ""
+    }
+
+    <section class="account-block">
+      <div class="block-head">
+        <h3>深度追回 7K 成绩与练习档案</h3>
+        <div class="pill-row">
+          <button type="button" class="pill ${state.accountScoreTab === "active" ? "active" : ""}" data-acc-tab="active">有效 7K 代表作 (${num(d.active_scores.length)})</button>
+          <button type="button" class="pill ${state.accountScoreTab === "recent" ? "active" : ""}" data-acc-tab="recent">近期 24h 练习含失败 (${num(d.recent_scores.length)})</button>
+          <button type="button" class="pill ${state.accountScoreTab === "most_played" ? "active" : ""}" data-acc-tab="most_played">历史常打 7K 谱面 (${num(d.most_played_7k.length)})</button>
+        </div>
+      </div>
+      ${renderAccountScoreTable(scoreTabRows, state.accountScoreTab)}
+    </section>
+  `;
+
+  host.querySelector("#acc-refresh-live")?.addEventListener("click", () => {
+    void runAccountAnalysis({ refresh: true, switchTab: false });
+  });
+  host.querySelector("#acc-copy-api")?.addEventListener("click", async (e) => {
+    const url = e.currentTarget.dataset.apiUrl;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("已复制 JSON API 接口直链到剪贴板");
+    } catch {
+      window.open(url, "_blank");
+    }
+  });
+  host.querySelector("#acc-export-json")?.addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(state.account, null, 2)], {
+      type: "application/json",
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${acc.username || "player"}_7k_deep_analysis.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  host.querySelectorAll("[data-presc]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      void executePrescription(btn.dataset.presc),
+    );
+  });
+  host.querySelectorAll("[data-acc-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.accountScoreTab = btn.dataset.accTab;
+      renderAccountDashboard();
+    });
+  });
+  icons();
+}
+
+function renderAccountScoreTable(rows, tab) {
+  if (!rows || !rows.length) {
+    return `<div class="empty-inline muted small">该分类下暂无 7K 记录。</div>`;
+  }
+  if (tab === "most_played") {
+    return `<div class="table-scroll"><table class="map-table compact-map-table">
+      <thead><tr><th>常打 7K 谱面（含未上架段位/练习包）</th><th>状态</th><th>米面</th><th class="numeric">星级</th><th class="numeric">累计游玩次数</th><th>下载</th></tr></thead>
+      <tbody>
+        ${rows
+          .map((m) => {
+            const sm = styleMeta(m);
+            return `<tr>
+              <td><a href="${esc(m.osu_url)}" target="_blank" rel="noreferrer"><strong>${esc(m.artist)} - ${esc(m.title)}</strong></a> <span class="difficulty">[${esc(m.difficulty)}]</span></td>
+              <td><span class="small muted">${esc(m.status)}</span></td>
+              <td><span class="style-badge ${sm.cls}">${esc(sm.label)}${sm.pct != null ? ` ${sm.pct}%` : ""}</span></td>
+              <td class="numeric star-value">${num(m.stars, 2)}★</td>
+              <td class="numeric"><strong>${num(m.play_count)}</strong> 次</td>
+              <td><a class="download-link" href="${esc(m.download_sayo)}" target="_blank" rel="noreferrer">Sayo</a></td>
+            </tr>`;
+          })
+          .join("")}
+      </tbody>
+    </table></div>`;
+  }
+
+  const sourceLabel = (s) => {
+    if (s.source === "best") return s.bp_rank ? `BP #${s.bp_rank}` : "BP";
+    if (s.source === "recovered") return "常打追回";
+    if (s.source === "pinned") return "主页置顶";
+    if (s.source === "local_osr") return "本地.osr";
+    return s.passed ? "近期过关" : "近期FAIL";
+  };
+  const clientLabel = (c) =>
+    ({ stable: "Stable", lazer_cl: "Lazer+CL", lazer_v2: "Lazer V2" })[c] || c;
+
+  return `<div class="table-scroll"><table class="map-table compact-map-table">
+    <thead>
+      <tr>
+        <th>来源</th>
+        <th>谱面</th>
+        <th>米面 / 键型</th>
+        <th>倍速 / 星级</th>
+        <th class="numeric">准确率</th>
+        <th class="numeric">彩黄比 / 失误</th>
+        <th class="numeric">实得 / SS pp</th>
+        <th>端</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows
+        .map((s) => {
+          const j = s.judgements;
+          return `<tr class="${s.passed === false ? "failed-row" : ""}">
+            <td><span class="source-pill ${s.passed === false ? "pill-fail" : ""}">${esc(sourceLabel(s))}</span></td>
+            <td><a href="${esc(s.osu_url)}" target="_blank" rel="noreferrer"><strong>${esc(s.title)}</strong></a> <div class="small muted">${esc(s.artist)} · [${esc(s.difficulty)}]</div></td>
+            <td>${renderStyleAndPatterns(s)}</td>
+            <td><span class="speed-badge speed-${s.mod}">${s.mod}</span> <span class="star-value">${num(s.stars ?? s.base_stars, 2)}★</span></td>
+            <td class="numeric"><strong>${num(s.acc, 2)}%</strong></td>
+            <td class="numeric">${s.pa_ratio != null ? `${num(s.pa_ratio, 2)}:1` : "--"}${j ? `<div class="small muted">200:${j.good} · M:${j.miss}</div>` : ""}</td>
+            <td class="numeric"><strong class="pp-value">${s.pp != null ? num(s.pp, 1) : s.estimated_pp != null ? `~${num(s.estimated_pp, 0)}` : "--"}</strong> <span class="muted small">/ ${num(s.pp_max, 0)}</span></td>
+            <td><span class="small muted">${esc(clientLabel(s.client))}</span></td>
+          </tr>`;
+        })
+        .join("")}
+    </tbody>
+  </table></div>`;
+}
+
+// ========================
+// Main Result Rendering, Charts & Tables
+// ========================
 function renderResult(preserveSelection = false) {
   const r = state.result;
   if (!r) return;
   if (!preserveSelection) state.selected.clear();
   if (!preserveSelection) state.tables.clear();
+  if (!preserveSelection) state.closedTiers.clear();
   if (!preserveSelection) {
     state.details.clear();
-    for (const name of ["pp-detail", "dan-detail", "map-detail"]) $(name).hidden = true;
+    for (const name of ["pp-detail", "dan-detail", "map-detail"])
+      $(name).hidden = true;
   }
   const s = r.summary;
   $("stat-players").textContent = num(s.players);
@@ -353,7 +1270,9 @@ function renderResult(preserveSelection = false) {
   });
   $("result-time").textContent =
     `${r.query.mode === "rank" ? t("World rank") : "7K pp"} ${sourceNumber(r.query.min)} - ${sourceNumber(r.query.max)} / ${when}` +
-    (r.partial ? ` / ${r.phase === 'snapshot' ? t('Snapshot preview') + ' ' + r.snapshot_date : t('Quick result')} · ${t('Updating in background')}` : '');
+    (r.partial
+      ? ` / ${r.phase === "snapshot" ? t("Snapshot preview") + " " + r.snapshot_date : t("Quick result")} · ${t("Updating in background")}`
+      : "");
   $("notes-open").hidden = !r.issues.length;
   $("notes-open").innerHTML =
     `${icon("circle-alert")} ${num(r.issues.length)} ${t("source notes")}`;
@@ -369,6 +1288,7 @@ function renderResult(preserveSelection = false) {
     map.display_bpm = map.bpm * rate;
     map.display_length = map.length / rate;
   });
+  populateDanCohortFilters(r.players);
   renderCharts();
   renderMissing("regular");
   renderMissing("ln");
@@ -376,18 +1296,22 @@ function renderResult(preserveSelection = false) {
   createTable("dans-table", r.players, "dan");
   $("players-roster-count").textContent = `${num(s.players)} ${t("players")}`;
   $("dans-roster-count").textContent = `${num(s.players)} ${t("players")}`;
-  createTable("frequency-table", r.maps, "maps", { bulk: true });
-  for (const [id,detail] of state.details) if (!$(id).hidden) {
-    const rows=detail.select(r);
-    $(id).querySelector('.detail-header span').textContent=`${num(rows.length)} ${t('results')}`;
-    createTable(id+'-table',rows,detail.type);
-  }
+  renderMapViews();
+  for (const [id, detail] of state.details)
+    if (!$(id).hidden) {
+      const rows = detail.select(r);
+      $(id).querySelector(".detail-header span").textContent =
+        `${num(rows.length)} ${t("results")}`;
+      createTable(id + "-table", rows, detail.type);
+    }
   icons();
 }
+
 const rangeLabel = (bin, unit = "pp") =>
   bin.min === bin.max
     ? `${sourceNumber(bin.min)} ${unit}`
     : `${sourceNumber(bin.min)} - ${sourceNumber(bin.max)} ${unit}`;
+
 function drawChart(
   name,
   bins,
@@ -473,7 +1397,8 @@ function drawChart(
                   ? labels[items[0].dataIndex]
                   : `${sourceNumber(b.min)} <= ${unit} ${b.last ? " <=" : " <"} ${sourceNumber(b.max)}`;
             },
-            label: (item) => `${num(item.raw)} ${t(kind === "players" ? "Players" : "Beatmap entries")}`,
+            label: (item) =>
+              `${num(item.raw)} ${t(kind === "players" ? "Players" : "Beatmap entries")}`,
           },
         },
       },
@@ -521,13 +1446,25 @@ function drawChart(
   });
   state.charts.set(name, chart);
 }
+
 function renderCharts() {
   const r = state.result;
   if (!r) return;
   drawChart("pp", histogram(r.players, "pp"), {
     onSelect: (bin, label) =>
-      openPlayerDetail("pp-detail", bin.rows, label, false,
-        r=>r.players.filter(p=>Number.isFinite(p.pp)&&p.pp>=bin.min&&(bin.last?p.pp<=bin.max:p.pp<bin.max))),
+      openPlayerDetail(
+        "pp-detail",
+        bin.rows,
+        label,
+        false,
+        (r) =>
+          r.players.filter(
+            (p) =>
+              Number.isFinite(p.pp) &&
+              p.pp >= bin.min &&
+              (bin.last ? p.pp <= bin.max : p.pp< bin.max),
+          ),
+      ),
   });
   for (const side of ["regular", "ln"]) {
     $(`${side}-coverage`).textContent =
@@ -542,32 +1479,54 @@ function renderCharts() {
           bin.rows,
           `${side === "ln" ? "LN" : t("Regular")} / ${label}`,
           true,
-          r=>r.players.filter(p=>p[side]?.group===bin.label),
+          (r) => r.players.filter((p) => p[side]?.group === bin.label),
         ),
     });
   }
   drawMapsChart();
 }
+
 function drawMapsChart() {
   if (!state.result) return;
-  drawChart("maps", histogram(state.result.maps, state.metric), {
+  const metricKey =
+    state.metric === "pp_median" &&
+    !state.result.maps.some((m) => Number.isFinite(m.pp_median))
+      ? "pp_max"
+      : state.metric;
+  drawChart("maps", histogram(state.result.maps, metricKey), {
     color: "#7cddc3",
-    unit: state.metric === "stars" ? "stars" : "pp",
+    unit: metricKey === "stars" ? "stars" : "pp",
     axis:
-      state.metric === "stars" ? t("osu!mania star rating") : t("Perfect pp ceiling"),
+      metricKey === "stars"
+        ? t("osu!mania star rating")
+        : metricKey === "pp_median"
+          ? t("Achieved pp")
+          : t("Perfect pp ceiling"),
     kind: "beatmap entries",
     onSelect: (bin, label) => {
-      const metric=state.metric;
-      openMapDetail(bin.rows,label,r=>r.maps.filter(m=>Number.isFinite(m[metric])&&m[metric]>=bin.min&&(bin.last?m[metric]<=bin.max:m[metric]<bin.max)));
+      openMapDetail(
+        bin.rows,
+        label,
+        (r) =>
+          r.maps.filter(
+            (m) =>
+              Number.isFinite(m[metricKey]) &&
+              m[metricKey] >= bin.min &&
+              (bin.last ? m[metricKey] <= bin.max : m[metricKey] < bin.max),
+          ),
+      );
     },
   });
   $("maps-chart").setAttribute(
     "aria-label",
-    state.metric === "stars"
+    metricKey === "stars"
       ? t("7K beatmap star rating histogram")
-      : t("7K beatmap perfect pp histogram"),
+      : metricKey === "pp_median"
+        ? t("7K beatmap achieved pp histogram")
+        : t("7K beatmap perfect pp histogram"),
   );
 }
+
 document.querySelectorAll("input[name=map-metric]").forEach((el) =>
   el.addEventListener("change", () => {
     state.metric = el.value;
@@ -575,6 +1534,7 @@ document.querySelectorAll("input[name=map-metric]").forEach((el) =>
     drawMapsChart();
   }),
 );
+
 function renderMissing(side) {
   const players = state.result.players.filter((p) => !p[side]);
   const host = $(`${side}-missing`);
@@ -582,11 +1542,13 @@ function renderMissing(side) {
     ? `<details><summary>${num(players.length)} ${t("players without")} ${side === "ln" ? "LN" : "regular"} ${t("dan data")}</summary><div>${players.map((p) => `<a href="https://osu.ppy.sh/users/${p.id}/mania" target="_blank" rel="noreferrer">${esc(p.username)}</a>`).join("")}</div></details>`
     : "";
 }
+
 function detailHeader(title, count) {
   return `<div class="detail-header"><div><h3>${esc(title)}</h3><span>${num(count)} ${t("results")}</span></div><button class="icon-button collapse-detail" title="${t("Collapse list")}" aria-label="${t("Collapse list")}">${icon("chevron-up")}</button></div><div class="detail-table"></div>`;
 }
+
 function openPlayerDetail(id, rows, title, dan, select) {
-  state.details.set(id,{select,type:dan?'dan':'players'});
+  state.details.set(id, { select, type: dan ? "dan" : "players" });
   const host = $(id);
   host.hidden = false;
   host.innerHTML = detailHeader(title, rows.length);
@@ -596,8 +1558,9 @@ function openPlayerDetail(id, rows, title, dan, select) {
   icons();
   host.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
+
 function openMapDetail(rows, title, select) {
-  state.details.set('map-detail',{select,type:'maps'});
+  state.details.set("map-detail", { select, type: "maps" });
   const host = $("map-detail");
   host.hidden = false;
   host.innerHTML = detailHeader(title, rows.length);
@@ -607,6 +1570,7 @@ function openMapDetail(rows, title, select) {
   icons();
   host.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
+
 function focusRoster(id) {
   const search = $(id).querySelector(".search-input");
   search.focus({ preventScroll: true });
@@ -614,6 +1578,7 @@ function focusRoster(id) {
 }
 $("all-players").onclick = () => focusRoster("players-table");
 $("dan-players").onclick = () => focusRoster("dans-table");
+
 function playerColumns(dan) {
   return [
     { key: "rank", name: t("Rank"), numeric: true },
@@ -637,22 +1602,26 @@ function playerColumns(dan) {
         ]),
   ];
 }
+
 const mapColumns = [
   { key: "frequency_rank", name: "#", numeric: true },
   { key: "title", name: t("Beatmap") },
+  { key: "ln_ratio", name: t("Style / Pattern") },
   { key: "mod", name: t("Speed") },
   { key: "stars", name: t("Stars"), numeric: true },
+  { key: "pp_median", name: t("Cohort pp"), numeric: true },
   { key: "pp_max", name: t("PP ceiling"), numeric: true },
   { key: "frequency", name: t("Players"), numeric: true },
   { key: "display_bpm", name: "BPM", numeric: true },
   { key: "display_length", name: t("Length"), numeric: true },
   { name: t("No-video download") },
 ];
+
 function createTable(id, rows, type, { bulk = false } = {}) {
   const host = $(id);
   const previous = state.tables.get(id);
-  if (previous && host.querySelector('.table-toolbar')) {
-    previous.rows=rows;
+  if (previous && host.querySelector(".table-toolbar")) {
+    previous.rows = rows;
     renderTable(previous);
     return;
   }
@@ -667,20 +1636,24 @@ function createTable(id, rows, type, { bulk = false } = {}) {
     key: type === "maps" ? "frequency" : "rank",
     direction: type === "maps" ? -1 : 1,
   };
-  if (previous) for (const key of ['query','page','size','key','direction']) table[key]=previous[key];
+  if (previous)
+    for (const key of ["query", "page", "size", "key", "direction"])
+      table[key] = previous[key];
   state.tables.set(id, table);
   host.innerHTML = `<div class="table-toolbar"><input type="search" class="search-input" placeholder="${type === "maps" ? t("Filter title, artist or mapper") : type === "dan" ? t("Filter player, country or dan") : t("Filter player, country or pp")}" aria-label="${type === "maps" ? t("Filter beatmaps") : t("Filter players")}"><div class="table-actions">${
     type === "maps"
-      ? `<label class="small muted">Sort <select class="sort-select" aria-label="${t("Sort beatmaps")}">${[
+      ? `<label class="small muted">${t("Sort")} <select class="sort-select" aria-label="${t("Sort beatmaps")}">${[
           { key: "frequency", name: t("Players") },
+          { key: "stars", name: t("Stars") },
+          { key: "pp_median", name: t("Cohort pp") },
+          { key: "pp_max", name: t("PP ceiling") },
+          { key: "ln_ratio", name: "LN%" },
+          { key: "nps", name: "NPS" },
           { key: "title", name: t("Title") },
           { key: "artist", name: t("Artist") },
           { key: "creator", name: t("Mapper") },
           { key: "difficulty", name: t("Difficulty") },
-          { key: "status", name: t("Status") },
           { key: "mod", name: t("Speed") },
-          { key: "stars", name: t("Stars") },
-          { key: "pp_max", name: t("PP ceiling") },
           { key: "display_bpm", name: "BPM" },
           { key: "display_length", name: t("Length") },
         ]
@@ -689,7 +1662,7 @@ function createTable(id, rows, type, { bulk = false } = {}) {
             "",
           )}</select></label><button class="icon-button reverse-sort" title="${t("Reverse sort")}" aria-label="${t("Reverse sort")}">${icon("arrow-down-up")}</button>`
       : ""
-  }${bulk ? '<span class="selection-count"></span><button class="secondary compact batch-download" disabled>' + icon("download") + "Download selected</button>" : ""}</div></div><div class="table-scroll"></div><div class="pagination"></div>`;
+  }${bulk ? `<span class="selection-count"></span><button class="secondary compact batch-download" disabled>${icon("download")}${t("Download selected")}</button>` : ""}</div></div><div class="table-scroll"></div><div class="pagination"></div>`;
   host.querySelector(".search-input").value = table.query;
   host.querySelector(".search-input").oninput = (event) => {
     table.query = event.target.value.toLowerCase();
@@ -751,6 +1724,7 @@ function createTable(id, rows, type, { bulk = false } = {}) {
   };
   renderTable(table);
 }
+
 function filtered(table) {
   const { rows, query, type } = table;
   return query
@@ -775,11 +1749,13 @@ function filtered(table) {
       )
     : rows;
 }
+
 function playerRow(p, dan) {
   const avatar = safeUrl(p.avatar || `https://a.ppy.sh/${p.id}`);
   const flag = flagUrl(p.country);
   return `<td class="numeric rank-cell">#${num(p.rank)}</td><td><a class="player-link" href="https://osu.ppy.sh/users/${p.id}/mania" target="_blank" rel="noreferrer"><img class="avatar" src="${esc(avatar)}" alt="" loading="lazy">${esc(p.username)}</a></td><td><span class="country" title="${esc(countryName(p))}">${flag ? `<img class="country-flag" src="${esc(safeUrl(flag))}" alt="${esc(countryName(p))}" loading="lazy">` : ""}${esc(p.country)}</span></td><td class="numeric pp-value">${sourceNumber(p.pp)}</td><td class="numeric">${num(p.accuracy, 2)}%</td>${dan ? `<td class="dan-value">${danCell(p.regular, "regular")}</td><td class="numeric">${num(p.regular?.rating, 2)}</td><td class="ln-value">${danCell(p.ln, "ln")}</td><td class="numeric">${num(p.ln?.rating, 2)}</td>` : `<td class="numeric">${num(p.play_count)}</td><td class="numeric">${num(p.ranked_score)}</td><td class="numeric">${num(p.ss)}</td><td class="numeric">${num(p.s)}</td><td class="numeric">${num(p.a)}</td>`}`;
 }
+
 const countries = new Intl.DisplayNames(["en"], { type: "region" });
 function countryName(player) {
   if (player.country_name) return player.country_name;
@@ -787,6 +1763,7 @@ function countryName(player) {
     ? countries.of(player.country)
     : player.country || "Unknown";
 }
+
 function danCell(dan, side) {
   if (!dan) return '<span class="muted small">Not available</span>';
   const badge = danBadge(dan.label, side);
@@ -797,14 +1774,20 @@ function danCell(dan, side) {
     ] || "mid";
   return `<span class="dan-badge" title="${esc(dan.label)}"><span class="dan-badge-art"><img src="${badge.src}" alt="${esc(dan.label)}" loading="lazy">${badge.suffix ? `<b class="dan-suffix ${tone}">${esc(badge.suffix)}</b>` : ""}</span><span class="dan-label">${esc(dan.label)}</span></span>`;
 }
+
 function mapRow(map, bulk) {
   const ratio = state.result.summary.players
     ? (map.frequency / state.result.summary.players) * 100
     : 0;
   const rate = { HT: 0.75, NM: 1, DT: 1.5 }[map.mod];
   const seconds = Math.round(map.length / rate);
-  return `${bulk ? `<td><input type="checkbox" class="select-row" data-key="${esc(map.key)}" aria-label="Select ${esc(map.title)} ${map.mod}" ${state.selected.has(map.key) ? "checked" : ""}></td>` : ""}<td class="numeric rank-cell">${num(map.frequency_rank)}</td><td><div class="map-cell"><img class="map-cover" src="${esc(safeUrl(map.cover))}" alt="" loading="lazy"><div class="map-copy"><div class="artist">${esc(map.artist)}</div><a href="${esc(map.osu_url)}" target="_blank" rel="noreferrer">${esc(map.title)}</a><div class="difficulty">${esc(map.difficulty)}</div><div class="creator">${esc(map.creator)} / ${esc(map.status)}</div></div></div></td><td><span class="speed-badge speed-${map.mod}">${map.mod === "DT" ? "DT/NC" : map.mod}</span></td><td class="numeric star-value" title="${esc(map.calculation_error || t("osu!mania stars at this speed"))}">${num(map.stars, 2)}</td><td class="numeric pp-value" title="${esc(map.calculation_error || t("100% perfect pp ceiling"))}">${num(map.pp_max, 2)}</td><td class="numeric"><span class="freq-number">${num(map.frequency)}</span><span class="freq-percent">${num(ratio, 1)}%</span></td><td class="numeric">${num(map.bpm * rate, 0)}</td><td class="numeric">${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}</td><td><div class="download-links"><a class="download-link" href="${esc(map.download_osu)}" target="_blank" rel="noreferrer" title="${t("osu! download without video (sign-in may be required)")}" aria-label="${t("osu! no-video download")}">${icon("download")}osu!</a><a class="download-link" href="${esc(map.download_sayo)}" target="_blank" rel="noreferrer" title="${t("SayoBot download without video")}" aria-label="${t("SayoBot no-video download")}">${icon("download")}Sayo</a></div></td>`;
+  const myPlay = playedLookupMap().get(`${map.beatmap_id}:${map.mod}`);
+  const playedBadge = myPlay
+    ? ` <span class="played-badge">✓ ${myPlay.pp ? `${num(myPlay.pp, 0)}pp` : "已进库"}</span>`
+    : "";
+  return `${bulk ? `<td><input type="checkbox" class="select-row" data-key="${esc(map.key)}" aria-label="Select ${esc(map.title)} ${map.mod}" ${state.selected.has(map.key) ? "checked" : ""}></td>` : ""}<td class="numeric rank-cell">${num(map.frequency_rank)}</td><td><div class="map-cell"><img class="map-cover" src="${esc(safeUrl(map.cover))}" alt="" loading="lazy"><div class="map-copy"><div class="artist">${esc(map.artist)}${playedBadge}</div><a href="${esc(map.osu_url)}" target="_blank" rel="noreferrer">${esc(map.title)}</a><div class="difficulty">${esc(map.difficulty)}</div><div class="creator">${esc(map.creator)} / ${esc(map.status)}</div></div></div></td><td>${renderStyleAndPatterns(map)}</td><td><span class="speed-badge speed-${map.mod}">${map.mod === "DT" ? "DT/NC" : map.mod}</span></td><td class="numeric star-value" title="${esc(map.calculation_error || t("osu!mania stars at this speed"))}">${num(map.stars, 2)}</td><td class="numeric">${map.pp_median != null ? `<strong>${num(map.pp_median, 0)}</strong>` : "--"}${map.acc_median != null ? `<span class="freq-percent">${num(map.acc_median, 1)}%</span>` : ""}</td><td class="numeric pp-value" title="${esc(map.calculation_error || t("100% perfect pp ceiling"))}">${num(map.pp_max, 0)}${map.pp_96 != null ? `<span class="freq-percent">96%: ${num(map.pp_96, 0)}</span>` : ""}</td><td class="numeric"><span class="freq-number">${num(map.frequency)}</span><span class="freq-percent">${num(ratio, 1)}%</span></td><td class="numeric">${num(map.bpm * rate, 0)}</td><td class="numeric">${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}</td><td><div class="download-links"><a class="download-link" href="${esc(map.download_osu)}" target="_blank" rel="noreferrer" title="${t("osu! download without video (sign-in may be required)")}" aria-label="${t("osu! no-video download")}">${icon("download")}osu!</a><a class="download-link" href="${esc(map.download_sayo)}" target="_blank" rel="noreferrer" title="${t("SayoBot download without video")}" aria-label="${t("SayoBot no-video download")}">${icon("download")}Sayo</a></div></td>`;
 }
+
 function renderTable(table) {
   const host = $(table.id);
   if (!host) return;
@@ -815,7 +1798,7 @@ function renderTable(table) {
     visible = rows.slice(begin, begin + table.size),
     cols =
       table.type === "maps" ? mapColumns : playerColumns(table.type === "dan");
-  const markup = `<table class="${table.type === "maps" ? "map-table" : "player-table"}"><thead><tr>${table.bulk ? ("<th><input type=\"checkbox\" class=\"select-all\" aria-label=\""+t("Select all filtered beatmaps")+"\" title=\""+t("Select all filtered beatmaps across all pages")+"\"></th>") : ""}${cols.map((c) => `<th class="${c.numeric ? "numeric" : ""}" ${c.key === table.key ? `aria-sort="${table.direction === 1 ? "ascending" : "descending"}"` : ""}>${c.key ? `<button data-sort="${c.key}">${esc(c.name)}${icon(c.key === table.key ? (table.direction === 1 ? "arrow-up" : "arrow-down") : "arrow-up-down")}</button>` : esc(c.name)}</th>`).join("")}</tr></thead><tbody>${visible.length ? visible.map((row) => `<tr class="${table.bulk && state.selected.has(row.key) ? "selected-row" : ""}">${table.type === "maps" ? mapRow(row, table.bulk) : playerRow(row, table.type === "dan")}</tr>`).join("") : `<tr><td colspan="${cols.length + (table.bulk ? 1 : 0)}" class="empty-table">${t("No matching")} ${table.type === "maps" ? "beatmaps" : "players"}</td></tr>`}</tbody></table>`;
+  const markup = `<table class="${table.type === "maps" ? "map-table" : "player-table"}"><thead><tr>${table.bulk ? '<th><input type="checkbox" class="select-all" aria-label="' + t("Select all filtered beatmaps") + '" title="' + t("Select all filtered beatmaps across all pages") + '"></th>' : ""}${cols.map((c) => `<th class="${c.numeric ? "numeric" : ""}" ${c.key === table.key ? `aria-sort="${table.direction === 1 ? "ascending" : "descending"}"` : ""}>${c.key ? `<button data-sort="${c.key}">${esc(c.name)}${icon(c.key === table.key ? (table.direction === 1 ? "arrow-up" : "arrow-down") : "arrow-up-down")}</button>` : esc(c.name)}</th>`).join("")}</tr></thead><tbody>${visible.length ? visible.map((row) => `<tr class="${table.bulk && state.selected.has(row.key) ? "selected-row" : ""}">${table.type === "maps" ? mapRow(row, table.bulk) : playerRow(row, table.type === "dan")}</tr>`).join("") : `<tr><td colspan="${cols.length + (table.bulk ? 1 : 0)}" class="empty-table">${t("No matching")} ${table.type === "maps" ? "beatmaps" : "players"}</td></tr>`}</tbody></table>`;
   host.querySelector(".table-scroll").innerHTML = markup;
   host.querySelector(".pagination").innerHTML =
     `<span>${rows.length ? num(begin + 1) : 0} - ${num(Math.min(begin + table.size, rows.length))} of ${num(rows.length)}</span><div class="pagination-controls"><select class="page-size" aria-label="${t("Rows per page")}">${[25, 50, 100].map((size) => `<option value="${size}" ${table.size === size ? "selected" : ""}>${size} ${t("rows")}</option>`).join("")}</select><button class="icon-button" data-page="${table.page - 1}" ${table.page <= 1 ? "disabled" : ""} title="${t("Previous page")}" aria-label="${t("Previous page")}">${icon("chevron-left")}</button><span>${num(table.page)} / ${num(pages)}</span><button class="icon-button" data-page="${table.page + 1}" ${table.page >= pages ? "disabled" : ""} title="${t("Next page")}" aria-label="${t("Next page")}">${icon("chevron-right")}</button></div>`;
@@ -830,9 +1813,12 @@ function renderTable(table) {
   }
   icons();
 }
+
 function refreshSelections() {
   for (const table of state.tables.values()) if (table.bulk) renderTable(table);
+  if (state.result) renderLadder(currentFilteredMaps());
 }
+
 function openDialog(id) {
   $(id).showModal();
   icons();
@@ -869,6 +1855,7 @@ document.querySelectorAll("dialog").forEach((dialog) =>
     }
   }),
 );
+
 async function startDownloads() {
   const ids = [
     ...new Set(
@@ -886,6 +1873,7 @@ async function startDownloads() {
     toast(errorMessage(error));
   }
 }
+
 $("downloads-open").onclick = async () => {
   try {
     renderDownloads(await api("/api/downloads"));
@@ -902,6 +1890,7 @@ $("cancel-downloads").onclick = async () => {
     toast(errorMessage(error));
   }
 };
+
 function renderDownloads(queue) {
   if (!queue) {
     $("download-summary").textContent = t("No downloads");
@@ -915,10 +1904,11 @@ function renderDownloads(queue) {
   $("download-items").innerHTML = queue.items
     .map(
       (item) =>
-        `<div class="download-item"><div><a href="${item.status==='saved'?`/api/downloads/files/${item.id}`:`https://osu.ppy.sh/beatmapsets/${item.id}`}" target="_blank" rel="noreferrer">${item.id}-novideo.osz</a>${item.error ? `<span class="download-error">${esc(item.error)}</span>` : ""}</div><span class="${item.status}">${statusText(item.status)} ${item.bytes ? " / " + num(item.bytes / 1048576, 1) + " MB" : ""}</span></div>`,
+        `<div class="download-item"><div><a href="${item.status === "saved" ? `/api/downloads/files/${item.id}` : `https://osu.ppy.sh/beatmapsets/${item.id}`}" target="_blank" rel="noreferrer">${item.id}-novideo.osz</a>${item.error ? `<span class="download-error">${esc(item.error)}</span>` : ""}</div><span class="${item.status}">${statusText(item.status)} ${item.bytes ? " / " + num(item.bytes / 1048576, 1) + " MB" : ""}</span></div>`,
     )
     .join("");
 }
+
 async function watchDownloads() {
   if (state.downloadPolling) return;
   state.downloadPolling = true;
@@ -935,6 +1925,7 @@ async function watchDownloads() {
     state.downloadPolling = false;
   }
 }
+
 $("shutdown").onclick = async () => {
   if (state.job) {
     toast(t("Cancel the active search before stopping the server."));
@@ -943,7 +1934,11 @@ $("shutdown").onclick = async () => {
   try {
     await api("/api/shutdown", {});
     document.querySelector("main").innerHTML =
-      ("<section class=\"stopped\"><h2>"+t("Local server stopped")+"</h2><p class=\"muted\">"+t("Reopen Start Helper to continue.")+"</p></section>");
+      '<section class="stopped"><h2>' +
+      t("Local server stopped") +
+      '</h2><p class="muted">' +
+      t("Reopen Start Helper to continue.") +
+      "</p></section>";
     document
       .querySelectorAll(".header-actions button")
       .forEach((b) => (b.disabled = true));
@@ -951,6 +1946,7 @@ $("shutdown").onclick = async () => {
     toast(errorMessage(error));
   }
 };
+
 document.addEventListener(
   "error",
   (event) => {
@@ -959,8 +1955,12 @@ document.addEventListener(
   },
   true,
 );
+
+renderPresets();
+
 async function boot() {
   changeMode();
+  selectView("maps");
   icons();
   try {
     const info = await api("/api/info");
@@ -971,7 +1971,19 @@ async function boot() {
     await document.fonts.ready;
     Chart.defaults.font.family = "Helper Nunito";
     Chart.defaults.color = "#b5a6af";
-    state.result = info.latest ? await api('/api/results/latest') : await loadPersonalResult();
+
+    let savedUser = "";
+    try {
+      savedUser = localStorage.getItem("7khelper-last-user") || "";
+    } catch {}
+    if (savedUser && $("account-input")) {
+      $("account-input").value = savedUser;
+      void runAccountAnalysis({ refresh: false, switchTab: false });
+    }
+
+    state.result = info.latest
+      ? await api("/api/results/latest")
+      : await loadPersonalResult();
     if (state.result) {
       const query = state.result.query;
       state.range[query.mode] = [query.min, query.max];

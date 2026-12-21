@@ -61,7 +61,7 @@
           <h2 id="search-heading">Find your player pool</h2>
           <span class="context-label"
             ><i data-lucide="globe-2"></i>Worldwide
-            <span class="context-divider">/</span> osu!mania 7K</span
+            <span class="context-divider">/</span> osu!mania 7K · 0 pp to Top</span
           >
         </div>
         <form id="search-form">
@@ -82,7 +82,7 @@
           <div class="range-field">
             <div class="range-heading">
               <label for="range-min" id="range-label">World rank range</label
-              ><span id="range-caption">#1 - #3,000</span>
+              ><span id="range-caption">#1 - #10,000</span>
             </div>
             <div class="dual-range">
               <div class="range-track"><div id="range-fill"></div></div>
@@ -90,20 +90,20 @@
                 id="slider-min"
                 type="range"
                 min="1"
-                max="3000"
+                max="10000"
                 value="1"
                 aria-label="Minimum world rank"
               /><input
                 id="slider-max"
                 type="range"
                 min="1"
-                max="3000"
+                max="10000"
                 value="100"
                 aria-label="Maximum world rank"
               />
             </div>
             <div class="range-ends">
-              <span id="limit-min">1</span><span id="limit-max">3,000</span>
+              <span id="limit-min">1</span><span id="limit-max">10,000</span>
             </div>
           </div>
           <div class="numeric-field">
@@ -113,7 +113,7 @@
                 id="range-min"
                 type="number"
                 min="1"
-                max="3000"
+                max="10000"
                 step="1"
                 value="1"
                 aria-label="Minimum value"
@@ -123,7 +123,7 @@
                 id="range-max"
                 type="number"
                 min="1"
-                max="3000"
+                max="10000"
                 step="1"
                 value="100"
                 aria-label="Maximum value"
@@ -140,7 +140,74 @@
           </div>
         </form>
         <p id="form-error" class="form-error" role="alert" hidden></p>
+
+        <div class="preset-bar" aria-label="Quick stage lookup">
+          <span class="preset-title"><i data-lucide="layers"></i>Quick stage table</span>
+          <div id="preset-buttons" class="preset-buttons"></div>
+        </div>
+
+        <div id="account-bar" class="account-bar">
+          <form id="account-form" class="account-form">
+            <div class="account-label">
+              <i data-lucide="user-search"></i>
+              <div>
+                <strong>Deep account reader</strong>
+                <span class="muted small">API v2 Top 200 BP · Recent &amp; fails · Buried 7K · .osr · Dan radar</span>
+              </div>
+            </div>
+            <div class="account-controls">
+              <input
+                id="account-input"
+                type="text"
+                class="account-input"
+                placeholder="osu! username, ID or profile URL (e.g. MoramiUwU / 34591063)"
+                aria-label="osu! username, ID or profile URL"
+              />
+              <button id="account-submit" type="submit" class="secondary compact accent-border">
+                <i data-lucide="sparkles"></i>Analyze account
+              </button>
+              <button
+                id="account-advanced-toggle"
+                type="button"
+                class="secondary compact"
+                title="Custom API token or local .osr replays"
+              >
+                <i data-lucide="sliders-horizontal"></i>Token / .osr
+              </button>
+              <button
+                id="account-clear"
+                type="button"
+                class="icon-button"
+                hidden
+                title="Clear loaded account"
+                aria-label="Clear loaded account"
+              >
+                <i data-lucide="x"></i>
+              </button>
+            </div>
+          </form>
+          <div id="account-advanced" class="account-advanced" hidden>
+            <div class="advanced-field">
+              <label for="account-token">Optional osu! API v2 Bearer Token</label>
+              <input
+                id="account-token"
+                type="password"
+                autocomplete="off"
+                placeholder="Leave blank to use server OAuth credentials"
+              />
+            </div>
+            <div class="advanced-field">
+              <label for="osr-input">Import local .osr replays (parsed locally, supports practice/unranked 7K)</label>
+              <div class="osr-row">
+                <input id="osr-input" type="file" accept=".osr" multiple />
+                <span id="osr-status" class="small muted">No .osr selected</span>
+              </div>
+            </div>
+          </div>
+          <div id="account-mini" class="account-mini" hidden></div>
+        </div>
       </section>
+
       <section
         id="progress-section"
         class="progress-section"
@@ -176,6 +243,7 @@
           ><span data-stage="calculation">PP calculation</span>
         </div>
       </section>
+
       <div id="result-meta" class="result-meta">
         <span id="result-time">No search yet</span
         ><button
@@ -184,6 +252,7 @@
           hidden
         ></button>
       </div>
+
       <section class="stats" aria-label="Pool summary">
         <div class="stat">
           <span>Players</span><strong id="stat-players">--</strong
@@ -202,8 +271,25 @@
           ><small id="stat-map-note">HT / NM / DT-NC</small>
         </div>
       </section>
+
       <nav class="tabs" aria-label="Result views" role="tablist">
         <button
+          role="tab"
+          id="tab-maps"
+          aria-selected="false"
+          aria-controls="view-maps"
+          data-view="maps"
+        >
+          <i data-lucide="music-2"></i>Beatmaps<span id="maps-count"></span></button
+        ><button
+          role="tab"
+          id="tab-account"
+          aria-selected="false"
+          aria-controls="view-account"
+          data-view="account"
+        >
+          <i data-lucide="scan-search"></i>Account analysis<span id="account-badge"></span></button
+        ><button
           role="tab"
           id="tab-players"
           aria-selected="true"
@@ -220,17 +306,10 @@
           aria-controls="view-dans"
           data-view="dans"
         >
-          <i data-lucide="chart-no-axes-column"></i>Dan levels</button
-        ><button
-          role="tab"
-          id="tab-maps"
-          aria-selected="false"
-          aria-controls="view-maps"
-          data-view="maps"
-        >
-          <i data-lucide="music-2"></i>Beatmaps<span id="maps-count"></span>
+          <i data-lucide="chart-no-axes-column"></i>Dan levels
         </button>
       </nav>
+
       <section
         id="view-players"
         role="tabpanel"
@@ -276,6 +355,7 @@
           </div>
         </section>
       </section>
+
       <section
         id="view-dans"
         role="tabpanel"
@@ -355,6 +435,7 @@
           </div>
         </section>
       </section>
+
       <section
         id="view-maps"
         role="tabpanel"
@@ -364,8 +445,8 @@
       >
         <div class="view-title">
           <div>
-            <h2>Best performance pool</h2>
-            <p id="map-subtitle">7K beatmaps by speed</p>
+            <h2>Progression lookup table</h2>
+            <p id="map-subtitle">7K beatmaps by star gradient, Rice/LN ratio and achieved pp</p>
           </div>
           <div class="segmented metric-toggle">
             <label
@@ -375,6 +456,10 @@
                 value="pp_max"
                 checked
               /><span>PP ceiling</span></label
+            ><label
+              ><input type="radio" name="map-metric" value="pp_median" /><span
+                >Achieved pp</span
+              ></label
             ><label
               ><input type="radio" name="map-metric" value="stars" /><span
                 >Star rating</span
@@ -399,20 +484,136 @@
           ><select id="maps-bins"></select>
         </div>
         <div id="map-detail" class="detail-section" hidden></div>
+
         <section class="frequency-section">
-          <div class="view-title">
-            <div>
-              <h2>Frequency ranking</h2>
-              <p id="frequency-subtitle">
-                Distinct players per beatmap and speed
-              </p>
+          <div class="table-filter-panel" id="table-controls">
+            <div class="filter-top-row">
+              <div>
+                <h2 id="lookup-heading">0.25★ Difficulty ladder</h2>
+                <p id="frequency-subtitle">
+                  Graduated progression tiers filtered by Rice / LN style, pattern and Dan cohort
+                </p>
+              </div>
+              <div class="layout-switch" role="group" aria-label="Table layout">
+                <button type="button" class="pill active" data-map-layout="ladder">
+                  <i data-lucide="stairs"></i>0.25★ Ladder
+                </button>
+                <button type="button" class="pill" data-map-layout="table">
+                  <i data-lucide="table-2"></i>Frequency table
+                </button>
+              </div>
+            </div>
+
+            <div class="filter-grid">
+              <div class="filter-group">
+                <span class="filter-label">Rice / LN ratio</span>
+                <div class="pill-row">
+                  <button type="button" class="pill active" data-filter-style="all">All</button>
+                  <button type="button" class="pill" data-filter-style="rice">Pure Rice (&lt;10%)</button>
+                  <button type="button" class="pill" data-filter-style="light_ln">Light LN (10-25%)</button>
+                  <button type="button" class="pill" data-filter-style="hybrid">Hybrid (10-40%)</button>
+                  <button type="button" class="pill" data-filter-style="ln">LN (≥40%)</button>
+                  <button type="button" class="pill" data-filter-style="full_ln">Full LN (≥70%)</button>
+                </div>
+              </div>
+
+              <div class="filter-group">
+                <span class="filter-label">Pattern focus</span>
+                <div class="pill-row">
+                  <button type="button" class="pill active" data-filter-pattern="all">All patterns</button>
+                  <button type="button" class="pill" data-filter-pattern="stream">Stream</button>
+                  <button type="button" class="pill" data-filter-pattern="chord">Dense chord</button>
+                  <button type="button" class="pill" data-filter-pattern="jack">Jack</button>
+                  <button type="button" class="pill" data-filter-pattern="short_ln">Short LN</button>
+                  <button type="button" class="pill" data-filter-pattern="long_ln">Long LN</button>
+                </div>
+              </div>
+
+              <div class="filter-group">
+                <span class="filter-label">Speed</span>
+                <div class="pill-row">
+                  <button type="button" class="pill active" data-filter-speed="all">All</button>
+                  <button type="button" class="pill" data-filter-speed="NM">NM (1.0x)</button>
+                  <button type="button" class="pill" data-filter-speed="HT">HT (0.75x)</button>
+                  <button type="button" class="pill" data-filter-speed="DT">DT/NC (1.5x)</button>
+                </div>
+              </div>
+
+              <div class="filter-group dan-cohort-group">
+                <span class="filter-label">Filter by player Dan</span>
+                <div class="cohort-selects">
+                  <select id="filter-regular-dan" aria-label="Filter by player Regular dan">
+                    <option value="">Any Regular dan</option>
+                  </select>
+                  <select id="filter-ln-dan" aria-label="Filter by player LN dan">
+                    <option value="">Any LN dan</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="filter-bottom-row">
+              <div class="filter-checks">
+                <label class="check-label"
+                  ><input id="filter-clean" type="checkbox" checked />Smart filter mash &amp; filler outliers</label
+                >
+                <label class="check-label"
+                  ><input id="filter-unplayed" type="checkbox" disabled />Hide maps already in my 7K records</label
+                >
+              </div>
+              <div class="filter-actions">
+                <span id="filter-summary" class="small muted"></span>
+                <button id="filter-reset" type="button" class="text-button">Reset filters</button>
+              </div>
             </div>
           </div>
-          <div id="frequency-table" class="table-host">
+
+          <div id="ladder-section">
+            <div class="table-toolbar ladder-toolbar">
+              <input
+                id="ladder-search"
+                type="search"
+                class="search-input"
+                placeholder="Filter title, artist or mapper"
+                aria-label="Filter ladder beatmaps"
+              />
+              <div class="table-actions">
+                <button id="ladder-expand-all" type="button" class="secondary compact">Expand all</button>
+                <button id="ladder-collapse-all" type="button" class="secondary compact">Collapse all</button>
+                <span id="ladder-selection-count" class="selection-count">0 selected</span>
+                <button id="ladder-batch-download" type="button" class="secondary compact" disabled>
+                  <i data-lucide="download"></i>Download selected
+                </button>
+              </div>
+            </div>
+            <div id="ladder-host" class="ladder-host">
+              <div class="empty-table">No beatmaps to rank</div>
+            </div>
+          </div>
+
+          <div id="frequency-table" class="table-host" hidden>
             <div class="empty-table">No beatmaps to rank</div>
           </div>
         </section>
       </section>
+
+      <section
+        id="view-account"
+        role="tabpanel"
+        aria-labelledby="tab-account"
+        class="view"
+        hidden
+      >
+        <div id="account-dashboard" class="account-dashboard">
+          <div class="empty-table account-empty">
+            <h3>No account loaded yet</h3>
+            <p class="muted small">
+              Enter your osu! username / ID above or import local .osr replays to inspect Top 200 BPs, recent practice runs, buried 7K records, 320:300 ratio, LN tail leak diagnostics and 1-click progression tables.
+            </p>
+          </div>
+        </div>
+      </section>
+
       <footer>
         <span>mania 7k pp helper</span>
         <div>
@@ -443,51 +644,25 @@
         </button>
       </div>
       <div class="dialog-body prose">
-        <h3>Player pool</h3>
+        <h3>0 pp to Top progression table</h3>
         <p>
-          Global 7K ranks from osu!. PP boundaries are inclusive and checked
-          against exact 7K profile pp. PP searches continue beyond rank 3,000,
-          up to the public leaderboard's 10,000-player limit.
+          Global 7K ranks (#1-#10,000) and PP cohorts (0-40,000 pp) from osu!. For sub-2,500 pp beginner ranges below the public #10,000 leaderboard floor, entry-level native 7K maps are mined from frontier #9,751-#10,000 BPs and capped to beginner single-play PP. Beatmaps are organized into 0.25-star progression tiers and tagged by exact Rice/LN ratio and note patterns.
         </p>
-        <h3>Dan levels</h3>
+        <h3>Deep account analysis &amp; JSON API</h3>
         <p>
-          Only Mania Tracker's 7K regular and LN records. Rating is the site's
-          numerical dan rating. Suffixes are retained in player lists and merged
-          for histograms. Missing records are reported separately.
+          Reads osu! API v2 Top 200 mania BPs, pinned scores, recent 50 plays (including failed runs), top 100 most-played maps (recovering 7K scores buried behind 4K BPs), optional local .osr replay headers, and Mania Tracker 7K/4K sub-skills. Programmatic JSON endpoint: GET /api/player/analyze?user=&lt;id|username&gt;&amp;refresh=0|1 (or POST /api/player/analyze with bearer_token / local_replays).
         </p>
-        <h3>Best performances</h3>
+        <h3>Best performances &amp; pattern forensics</h3>
         <p>
-          Top 50 osu!mania best performances per player, including stable
-          and lazer. Only native 7K mania maps enter the pool; standard-mode
-          converts are excluded. Each beatmap ID has up to three entries: HT, NM
-          and DT/NC. Other mods do not exclude scores. Frequency counts distinct
-          players.
+          Only native 7K mania maps enter the pool; standard-mode converts and difficulty-altering EZ/HR scores are excluded. rosu-pp-js 4.0.1 and .osu HitObject forensics compute exact LN%, average LN hold ms, active/peak NPS, chord density, jack density, 96%/98%/SS PP, and cohort median achieved PP &amp; accuracy.
         </p>
-        <h3>PP ceiling</h3>
+        <h3>Local storage &amp; downloads</h3>
         <p>
-          rosu-pp-js 4.0.1: 100% perfect, full combo, osu!stable calculation. HT
-          is 0.75x, NM is 1x, DT/NC is 1.5x. Other mods are ignored for the
-          normalized calculation. This is a calculated ceiling, not the player's
-          achieved pp.
-        </p>
-        <h3>Local storage</h3>
-        <p>
-          Rankings and pp are cached for one hour; best performances and tracker
-          records for six hours. Beatmap calculations are cached by checksum and
-          engine version. A bounded memory cache sits in front of local SQLite.
-          Refresh source data bypasses the timed caches. Optional local Redis is
-          configured in config.json and is disabled by default.
+          Rankings and pp are cached for one hour; best performances and tracker records for six hours. Beatmap calculations are cached by checksum and engine version. All download links exclude video; bulk downloads use SayoBot.
         </p>
         <p id="storage-path" class="path"></p>
-        <h3>Downloads</h3>
-        <p>
-          All download links exclude video. Individual osu! downloads may
-          require signing in. Bulk downloads use SayoBot and save one .osz per
-          beatmapset in the local downloads folder.
-        </p>
         <p class="small muted">
-          This is an independent community tool, not affiliated with osu! or
-          Mania Tracker.
+          This is an independent community tool, not affiliated with osu! or Mania Tracker.
         </p>
       </div>
     </dialog>
