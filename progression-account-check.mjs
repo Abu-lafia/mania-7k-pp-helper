@@ -87,8 +87,8 @@ function makeOsu7k({ lnEvery = 0, lnDur = 420, count = 80 } = {}) {
   return Buffer.from(lines.join("\n"), "utf8");
 }
 
-const riceBytes = makeOsu7k({ lnEvery: 0, count: 90 });
-const lnBytes = makeOsu7k({ lnEvery: 2, lnDur: 480, count: 90 });
+const riceBytes = makeOsu7k({ lnEvery: 0, count: 420 });
+const lnBytes = makeOsu7k({ lnEvery: 2, lnDur: 480, count: 420 });
 
 const riceCalc = calculate(riceBytes, "NM");
 const lnCalc = calculate(lnBytes, "NM");
@@ -307,8 +307,8 @@ assert.ok(lnCalc.avg_ln_ms >= 450);
           },
           {
             id: 9002,
-            pp: 245,
-            accuracy: 0.961,
+            pp: Math.round(riceCalc.pp_max * 0.66),
+            accuracy: 0.952,
             legacy_score_id: 12345,
             mods: [],
             statistics: { perfect: 1950, great: 880, good: 25, ok: 4, meh: 1, miss: 8 },
