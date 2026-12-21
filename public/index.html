@@ -80,17 +80,23 @@
         </div>
         <form id="search-form">
           <fieldset class="mode-field">
-            <legend>Search by</legend>
-            <div class="segmented">
-              <label
-                ><input type="radio" name="mode" value="rank" checked /><span
-                  ><i data-lucide="list-ordered"></i>World rank</span
-                ></label
-              ><label
-                ><input type="radio" name="mode" value="pp" /><span
-                  ><i data-lucide="bar-chart-3"></i>Performance</span
-                ></label
-              >
+            <legend>Key &amp; search mode</legend>
+            <div class="mode-combo">
+              <div class="key-switch search-key-switch" role="group" aria-label="Select 7K or 4K">
+                <button type="button" class="key-pill active" data-key-mode="7">7K</button>
+                <button type="button" class="key-pill" data-key-mode="4">4K</button>
+              </div>
+              <div class="segmented">
+                <label
+                  ><input type="radio" name="mode" value="rank" checked /><span
+                    ><i data-lucide="list-ordered"></i>World rank</span
+                  ></label
+                ><label
+                  ><input type="radio" name="mode" value="pp" /><span
+                    ><i data-lucide="bar-chart-3"></i>Performance</span
+                  ></label
+                >
+              </div>
             </div>
           </fieldset>
           <div class="range-field">
@@ -274,10 +280,10 @@
         </div>
         <div class="stat">
           <span>World rank</span><strong id="stat-rank">--</strong
-          ><small>7K leaderboard</small>
+          ><small id="stat-rank-sub">7K leaderboard</small>
         </div>
         <div class="stat">
-          <span>7K performance</span><strong id="stat-pp">--</strong
+          <span id="stat-pp-label">7K performance</span><strong id="stat-pp">--</strong
           ><small>pp range</small>
         </div>
         <div class="stat">
@@ -459,7 +465,7 @@
       >
         <div class="view-title">
           <div>
-            <h2>Progression lookup table</h2>
+            <h2 id="maps-view-heading">Progression lookup table</h2>
             <p id="map-subtitle">7K beatmaps by star gradient, Rice/LN ratio and achieved pp</p>
           </div>
           <div class="segmented metric-toggle">
@@ -508,13 +514,19 @@
                   Graduated progression tiers filtered by Rice / LN style, pattern and Dan cohort
                 </p>
               </div>
-              <div class="layout-switch" role="group" aria-label="Table layout">
-                <button type="button" class="pill active" data-map-layout="ladder">
-                  <i data-lucide="stairs"></i>0.25★ Ladder
-                </button>
-                <button type="button" class="pill" data-map-layout="table">
-                  <i data-lucide="table-2"></i>Frequency table
-                </button>
+              <div class="table-top-switches">
+                <div class="key-switch table-key-switch" role="group" aria-label="Switch 7K or 4K difficulty table">
+                  <button type="button" class="key-pill active" data-key-mode="7">7K Table</button>
+                  <button type="button" class="key-pill" data-key-mode="4">4K Table</button>
+                </div>
+                <div class="layout-switch" role="group" aria-label="Table layout">
+                  <button type="button" class="pill active" data-map-layout="ladder">
+                    <i data-lucide="stairs"></i>0.25★ Ladder
+                  </button>
+                  <button type="button" class="pill" data-map-layout="table">
+                    <i data-lucide="table-2"></i>Frequency table
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -572,7 +584,7 @@
                   ><input id="filter-clean" type="checkbox" checked />Smart filter mash &amp; filler outliers</label
                 >
                 <label class="check-label"
-                  ><input id="filter-unplayed" type="checkbox" disabled />Hide maps already in my 7K records</label
+                  ><input id="filter-unplayed" type="checkbox" disabled /><span id="filter-unplayed-label">Hide maps already in my 7K records</span></label
                 >
               </div>
               <div class="filter-actions">

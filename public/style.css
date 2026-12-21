@@ -2353,3 +2353,42 @@ dialog::backdrop {
   gap: 12px;
   flex-wrap: wrap;
 }
+
+.mode-combo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mode-combo .segmented {
+  flex: 1;
+}
+.search-key-switch .key-pill {
+  min-height: 37px;
+  padding: 5px 12px;
+}
+.table-top-switches {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.table-key-switch .key-pill {
+  min-height: 30px;
+  padding: 5px 12px;
+}
+#search-form {
+  grid-template-columns: 350px minmax(180px, 1fr) 225px 170px;
+}
+@media (max-width: 1150px) {
+  #search-form {
+    grid-template-columns: 340px 1fr;
+  }
+}
+@media (max-width: 740px) {
+  #search-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mode-combo {
+    flex-wrap: wrap;
+  }
+}

@@ -54,8 +54,14 @@ const state = {
   keys: 7,
   token: null,
   result: null,
+  resultsByKey: { 7: null, 4: null },
+  rangesByKey: {
+    7: { rank: [1, 100], pp: [4000, 6000] },
+    4: { rank: [1, 100], pp: [5000, 7500] },
+  },
   view: "players",
   job: null,
+  jobKeys: 7,
   tables: new Map(),
   selected: new Set(),
   charts: new Map(),
@@ -175,30 +181,154 @@ function changeMode() {
   syncPresetHighlight();
 }
 
-function setKeyMode(newKeys, { reloadAccount = true } = {}) {
-  const k = Number(newKeys) === 4 ? 4 : 7;
-  state.keys = k;
-  try {
-    localStorage.setItem("7khelper-key-mode", String(k));
-  } catch {}
+function updateKeyModeLabels(k) {
   if ($("brand-key")) $("brand-key").textContent = `${k}k`;
   if ($("context-mode-text"))
     $("context-mode-text").textContent = t(`osu!mania ${k}K · 0 pp to Top`);
+  if ($("stat-rank-sub"))
+    $("stat-rank-sub").textContent = t(`${k}K leaderboard`);
+  if ($("stat-pp-label"))
+    $("stat-pp-label").textContent = t(`${k}K performance`);
+  if ($("maps-view-heading"))
+    $("maps-view-heading").textContent = t(`${k}K Progression lookup table`);
+  if ($("lookup-heading"))
+    $("lookup-heading").textContent = `${k}K · ${t("0.25★ Difficulty ladder")}`;
+  if ($("filter-unplayed-label"))
+    $("filter-unplayed-label").textContent = t(
+      `Hide maps already in my ${k}K records`,
+    );
+  if (!state.result && $("map-subtitle")) {
+    $("map-subtitle").textContent = t(
+      `${k}K beatmaps by star gradient, Rice/LN ratio and achieved pp`,
+    );
+  }
   document.querySelectorAll("[data-key-mode]").forEach((btn) => {
     btn.classList.toggle("active", Number(btn.dataset.keyMode) === k);
   });
+}
+
+function clearDisplayedResultForKey(k, loadingHint = false) {
+  state.result = null;
+  state.selected.clear();
+  state.tables.clear();
+  state.closedTiers.clear();
+  for (const id of ["stat-players", "stat-rank", "stat-pp", "stat-maps"]) {
+    if ($(id)) $(id).textContent = "--";
+  }
+  if ($("players-count")) $("players-count").textContent = "";
+  if ($("maps-count")) $("maps-count").textContent = "";
+  if ($("result-time"))
+    $("result-time").textContent = loadingHint
+      ? `正在切换并生成 ${k}K 难易度表…`
+      : t("No search yet");
+  if ($("ladder-host"))
+    $("ladder-host").innerHTML = `<div class="empty-table">${loadingHint ? `正在生成 ${k}K 0.25★ 阶梯难易度表…` : esc(t("No beatmaps to rank"))}</div>`;
+  if ($("frequency-table"))
+    $("frequency-table").innerHTML = `<div class="empty-table">${esc(t("No beatmaps to rank"))}</div>`;
+}
+
+async function setKeyMode(
+  newKeys,
+  { reloadAccount = true, autoSwitchTable = false } = {},
+) {
+  const prevK = state.keys;
+  const k = Number(newKeys) === 4 ? 4 : 7;
+  if (state.rangesByKey[prevK]) {
+    state.rangesByKey[prevK] = {
+      rank: [...state.range.rank],
+      pp: [...state.range.pp],
+    };
+  }
+  state.keys = k;
+  state.range = {
+    rank: [...state.rangesByKey[k].rank],
+    pp: [...state.rangesByKey[k].pp],
+  };
+  try {
+    localStorage.setItem("7khelper-key-mode", String(k));
+  } catch {}
+  updateKeyModeLabels(k);
   renderPresets();
   changeMode();
+  if (state.syncStatus) renderSyncStatus(state.syncStatus);
+
   if (reloadAccount && state.account && $("account-input")?.value.trim()) {
     void runAccountAnalysis({ refresh: false, switchTab: false });
   }
+
+  if (!autoSwitchTable) return;
+
+  // If a search job for the previous key mode was running, abort it immediately
+  if (state.job && state.jobKeys !== k) {
+    const oldJob = state.job;
+    state.job = null;
+    $("progress-section").hidden = true;
+    $("search-button").disabled = false;
+    if (state.token) void api("/api/cancel", { id: oldJob }).catch(() => {});
+  }
+
+  // 1. Check in-memory / IndexedDB / server session cache for this key mode
+  let targetResult = state.resultsByKey[k];
+  if (!targetResult && state.token) {
+    targetResult = await api(`/api/results/latest?keys=${k}`).catch(() => null);
+  }
+  if (!targetResult) {
+    const stored = await loadPersonalResult(k);
+    if (stored && (stored.query?.keys || 7) === k) targetResult = stored;
+  }
+
+  if (targetResult && (targetResult.query?.keys || 7) === k) {
+    state.resultsByKey[k] = targetResult;
+    state.result = targetResult;
+    const q = targetResult.query;
+    state.range[q.mode] = [q.min, q.max];
+    state.rangesByKey[k][q.mode] = [q.min, q.max];
+    const radio = document.querySelector(`input[name=mode][value=${q.mode}]`);
+    if (radio) radio.checked = true;
+    changeMode();
+    renderResult();
+    return;
+  }
+
+  // 2. Otherwise clear old key's table immediately and auto-start a search for the new key mode!
+  clearDisplayedResultForKey(k, true);
+  if (state.token) {
+    let targetMode = mode();
+    let [min, max] = state.range[targetMode];
+    const acctPp =
+      k === 4
+        ? Number(state.account?.pp_4k || (state.account?.key_count === 4 ? state.account?.pp : 0))
+        : Number(state.account?.pp_7k || (state.account?.key_count === 7 ? state.account?.pp : 0));
+    if (acctPp >= 500) {
+      const matchedPreset = activePresets().find(
+        (p) => p.mode === "pp" && acctPp >= p.min && acctPp <= p.max,
+      );
+      if (matchedPreset) {
+        targetMode = "pp";
+        min = matchedPreset.min;
+        max = matchedPreset.max;
+        state.range.pp = [min, max];
+        state.rangesByKey[k].pp = [min, max];
+        const radio = document.querySelector("input[name=mode][value=pp]");
+        if (radio) radio.checked = true;
+        changeMode();
+      }
+    }
+    await triggerSearch(targetMode, min, max, false);
+  }
 }
 
-$("key-switch")?.addEventListener("click", (event) => {
+document.addEventListener("click", (event) => {
   const btn = event.target.closest("[data-key-mode]");
   if (!btn) return;
   const next = Number(btn.dataset.keyMode) === 4 ? 4 : 7;
-  if (next !== state.keys) setKeyMode(next);
+  if (next !== state.keys) {
+    void setKeyMode(next, { reloadAccount: true, autoSwitchTable: true });
+  } else if (!state.result && state.token && !state.job) {
+    const curMode = mode();
+    const [min, max] = state.range[curMode];
+    void triggerSearch(curMode, min, max, false);
+  }
 });
 
 function renderPresets() {
@@ -238,11 +368,14 @@ function syncPresetHighlight() {
 
 async function applySearchRange(targetMode, min, max, autoSubmit = false) {
   state.range[targetMode] = [min, max];
+  if (state.rangesByKey[state.keys]) {
+    state.rangesByKey[state.keys][targetMode] = [min, max];
+  }
   const radio = document.querySelector(`input[name=mode][value=${targetMode}]`);
   if (radio) radio.checked = true;
   changeMode();
   selectView("maps");
-  if (autoSubmit && !state.job) {
+  if (autoSubmit) {
     await triggerSearch(targetMode, min, max, $("refresh").checked);
   }
 }
@@ -289,15 +422,17 @@ async function triggerSearch(searchMode, min, max, refresh = false) {
   }
   $("form-error").hidden = true;
   $("search-button").disabled = true;
+  const searchKeys = state.keys;
   try {
     const job = await api("/api/search", {
-      keys: state.keys,
+      keys: searchKeys,
       mode: searchMode,
       min,
       max,
       refresh,
     });
     state.job = job.id;
+    state.jobKeys = searchKeys;
     state.resultRevision = null;
     state.selected.clear();
     state.tables.clear();
@@ -389,29 +524,42 @@ async function watchJob() {
   state.polling = true;
   try {
     while (state.job) {
-      const job = await api(`/api/jobs/${state.job}`);
+      const watchedId = state.job;
+      const job = await api(`/api/jobs/${watchedId}`);
+      if (state.job !== watchedId) continue;
       showProgress(job);
       if (
         job.status === "running" &&
         job.has_result &&
         state.resultRevision !== job.result_revision
       ) {
-        const result = await api("/api/results/latest");
-        if (result?.id === state.job) {
-          state.result = result;
-          state.resultRevision = job.result_revision;
-          void savePersonalResult(result);
-          renderResult(true);
+        const result = await api(`/api/results/latest?keys=${state.jobKeys}`);
+        if (result?.id === watchedId && state.job === watchedId) {
+          const rk = result.query?.keys === 4 ? 4 : 7;
+          state.resultsByKey[rk] = result;
+          if (rk === state.keys) {
+            state.result = result;
+            state.resultRevision = job.result_revision;
+            void savePersonalResult(result, rk);
+            renderResult(true);
+          }
         }
       }
       if (job.status !== "running") {
         $("search-button").disabled = false;
         $("cancel-search").disabled = false;
-        state.job = null;
+        if (state.job === watchedId) state.job = null;
         if (job.status === "complete") {
-          state.result = await api("/api/results/latest");
-          void savePersonalResult(state.result);
-          renderResult(true);
+          const finalRes = await api(`/api/results/latest?keys=${state.jobKeys}`);
+          if (finalRes) {
+            const rk = finalRes.query?.keys === 4 ? 4 : 7;
+            state.resultsByKey[rk] = finalRes;
+            void savePersonalResult(finalRes, rk);
+            if (rk === state.keys) {
+              state.result = finalRes;
+              renderResult(true);
+            }
+          }
           $("progress-section").hidden = true;
           toast(job.message);
         } else if (job.status === "error") {
@@ -1171,7 +1319,7 @@ function renderAccountDashboard() {
   `;
 
   host.querySelector("#acc-toggle-keys")?.addEventListener("click", () => {
-    setKeyMode(otherKey, { reloadAccount: true });
+    void setKeyMode(otherKey, { reloadAccount: true, autoSwitchTable: true });
   });
   host.querySelector("#acc-refresh-live")?.addEventListener("click", () => {
     void runAccountAnalysis({ refresh: true, switchTab: false });
@@ -1320,7 +1468,9 @@ function renderResult(preserveSelection = false) {
     hour: "2-digit",
     minute: "2-digit",
   });
-  const rk = r.query.keys === 4 ? 4 : 7;
+  const rk = r.query?.keys === 4 ? 4 : 7;
+  state.resultsByKey[rk] = r;
+  updateKeyModeLabels(rk);
   $("result-time").textContent =
     `${rk}K · ${r.query.mode === "rank" ? t("World rank") : `${rk}K pp`} ${sourceNumber(r.query.min)} - ${sourceNumber(r.query.max)} / ${when}` +
     (r.partial
@@ -1330,7 +1480,7 @@ function renderResult(preserveSelection = false) {
   $("notes-open").innerHTML =
     `${icon("circle-alert")} ${num(r.issues.length)} ${t("source notes")}`;
   $("pp-subtitle").textContent =
-    `${num(r.players.filter((p) => Number.isFinite(p.pp)).length)} ${t("players with exact 7K pp")}`;
+    `${num(r.players.filter((p) => Number.isFinite(p.pp)).length)} ${t(`players with exact ${rk}K pp`)}`;
   $("map-subtitle").textContent =
     `${num(s.maps)} ${t("entries")} / ${num(r.coverage.total_scores)} ${t("best performances checked")}`;
   $("frequency-subtitle").textContent =
@@ -1637,7 +1787,7 @@ function playerColumns(dan) {
     { key: "rank", name: t("Rank"), numeric: true },
     { key: "username", name: t("Player") },
     { key: "country", name: t("Country") },
-    { key: "pp", name: "7K pp", numeric: true },
+    { key: "pp", name: `${state.keys}K pp`, numeric: true },
     { key: "accuracy", name: t("Accuracy"), numeric: true },
     ...(dan
       ? [
@@ -2092,7 +2242,7 @@ async function boot() {
   try {
     savedKey = Number(localStorage.getItem("7khelper-key-mode")) === 4 ? 4 : 7;
   } catch {}
-  setKeyMode(savedKey, { reloadAccount: false });
+  await setKeyMode(savedKey, { reloadAccount: false, autoSwitchTable: false });
   selectView("maps");
   icons();
   try {
@@ -2115,15 +2265,15 @@ async function boot() {
       void runAccountAnalysis({ refresh: false, switchTab: false });
     }
 
-    state.result = info.latest
-      ? await api("/api/results/latest")
-      : await loadPersonalResult();
-    if (state.result) {
+    const latestForSaved = info.latest_by_key?.[savedKey]
+      ? await api(`/api/results/latest?keys=${savedKey}`)
+      : await loadPersonalResult(savedKey);
+    if (latestForSaved && (latestForSaved.query?.keys || 7) === savedKey) {
+      state.result = latestForSaved;
+      state.resultsByKey[savedKey] = latestForSaved;
       const query = state.result.query;
-      if (query.keys === 4 || query.keys === 7) {
-        setKeyMode(query.keys, { reloadAccount: false });
-      }
       state.range[query.mode] = [query.min, query.max];
+      state.rangesByKey[savedKey][query.mode] = [query.min, query.max];
       document.querySelector(`input[name=mode][value=${query.mode}]`).checked =
         true;
       changeMode();

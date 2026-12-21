@@ -100,8 +100,12 @@ const server = http.createServer(async (req, res) => {
           [...jobs.jobs.values()].find((j) => j.status === "running")?.id ||
           null,
         latest: jobs.latest
-          ? { id: jobs.latest.id, completed_at: jobs.latest.completed_at }
+          ? { id: jobs.latest.id, completed_at: jobs.latest.completed_at, keys: jobs.latest.query?.keys || 7 }
           : null,
+        latest_by_key: {
+          7: jobs.latestFor?.(7) ? { id: jobs.latestFor(7).id, completed_at: jobs.latestFor(7).completed_at } : null,
+          4: jobs.latestFor?.(4) ? { id: jobs.latestFor(4).id, completed_at: jobs.latestFor(4).completed_at } : null,
+        },
         cache: {
           memory_mb: cache.memoryBytes / 1048576,
           redis: redis?.status || "disabled",
@@ -111,8 +115,14 @@ const server = http.createServer(async (req, res) => {
       });
     if (req.method === "GET" && url.pathname === "/api/sync/status")
       return json(res, 200, globalIndex.status());
-    if (req.method === "GET" && url.pathname === "/api/results/latest")
-      return json(res, 200, jobs.latest);
+    if (req.method === "GET" && url.pathname === "/api/results/latest") {
+      const kParam = url.searchParams.get("keys");
+      const target =
+        kParam === "4" || kParam === "7"
+          ? jobs.latestFor?.(Number(kParam)) ?? null
+          : jobs.latest;
+      return json(res, 200, target);
+    }
     if (
       req.method === "GET" &&
       /^\/api\/jobs\/[a-f0-9-]+$/.test(url.pathname)
