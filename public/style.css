@@ -2392,3 +2392,44 @@ dialog::backdrop {
     flex-wrap: wrap;
   }
 }
+
+/* 4K Lane Brand Indicator & 4K Greek / 11-16 Dan Emblem Crests */
+body[data-keys="4"] .brand-mark i:nth-child(1),
+body[data-keys="4"] .brand-mark i:nth-child(4),
+body[data-keys="4"] .brand-mark i:nth-child(7) {
+  display: none;
+}
+body[data-keys="4"] .brand-mark {
+  gap: 5px;
+  justify-content: center;
+}
+body[data-keys="4"] .brand-mark i {
+  width: 6px;
+}
+body[data-keys="4"] .brand-mark i:nth-child(3),
+body[data-keys="4"] .brand-mark i:nth-child(5) {
+  height: 30px;
+  background: #ffe2ef;
+}
+.dan-badge-emblem {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: -0.5px;
+  box-shadow: inset 0 1px 0 #ffffff1f, 0 2px 6px #00000045;
+}
+.dan-badge-emblem.emblem-rc {
+  background: linear-gradient(145deg, #4b2b3d, #2c1c26);
+  border: 1.5px solid #e9659a;
+  color: #ffc8e0;
+}
+.dan-badge-emblem.emblem-ln {
+  background: linear-gradient(145deg, #214039, #182825);
+  border: 1.5px solid #7cddc3;
+  color: #b7faea;
+}

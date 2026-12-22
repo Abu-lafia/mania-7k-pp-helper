@@ -585,6 +585,46 @@ assert.ok(lnCalc.avg_ln_ms >= 450);
     w.document.querySelectorAll("#ladder-host .ladder-tier").length,
     1,
   );
+
+  // 8. Verify 4K mode account dashboard (e.g. Saragi: 4K 21,386pp, 7K 0pp, Greek Dan eta+ / 16++) has ZERO wrong-key "7K" labels!
+  state.keys = 4;
+  state.account = {
+    ...report,
+    key_count: 4,
+    username: "saragi",
+    pp: 21386,
+    pp_4k: 21386,
+    pp_7k: 0,
+    profile_rank: 3,
+    regular: { label: "eta+", rating: 17.25, group: "eta" },
+    ln: { label: "16++", rating: 16.85, group: "16dan" },
+    tracker_7k: null,
+    deep: {
+      ...report.deep,
+      counts: { ...report.deep.counts, recovered_7k_scores: 0, mania_7k_bps: 200, mania_4k_bps: 0 },
+    },
+  };
+  renderAccountMini();
+  renderAccountDashboard();
+  const dash4kText = w.document.getElementById("account-dashboard").textContent;
+  assert.ok(dash4kText.includes("Mania Tracker 4K 六维子技术栈"));
+  assert.ok(dash4kText.includes("4K 成绩档案与近期练习解析"));
+  assert.ok(dash4kText.includes("有效 4K 代表作"));
+  assert.ok(dash4kText.includes("历史常打 4K 谱面"));
+  assert.ok(dash4kText.includes("η")); // Greek Eta emblem crest rendered!
+  for (const forbidden of ["深度追回 7K", "有效 7K 代表作", "历史常打 7K", "7K 六维子技术栈", "在库 7K 谱面", "对比 4K："]) {
+    assert.ok(!dash4kText.includes(forbidden), `4K dashboard leaked forbidden string: ${forbidden}`);
+  }
+  // Also verify 4K played_7k does NOT bleed onto a 7K table!
+  assert.equal(
+    w.document.getElementById("ladder-host").textContent.includes("✓ 已进库"),
+    true, // before re-render
+  );
+  renderResult(); // state.result is 7K while state.account is 4K -> played badges MUST NOT bleed!
+  assert.equal(
+    w.document.getElementById("ladder-host").textContent.includes("✓ 已进库"),
+    false,
+  );
   w.close();
 }
 

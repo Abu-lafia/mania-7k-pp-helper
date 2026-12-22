@@ -1,5 +1,5 @@
-import { t, statusText, locale, initLanguage } from "./i18n.js";
-import { loadPersonalResult, savePersonalResult } from "./visitor-storage.js";
+import { t, statusText, locale, initLanguage } from "./i18n.js?v=20261222";
+import { loadPersonalResult, savePersonalResult } from "./visitor-storage.js?v=20261222";
 initLanguage();
 import {
   STAGE_PRESETS,
@@ -16,7 +16,7 @@ import {
   filterTableMaps,
   buildLadderTiers,
   parseOsrHeader,
-} from "./core.js";
+} from "./core.js?v=20261222";
 
 const $ = (id) => document.getElementById(id);
 const esc = (value) =>
@@ -86,6 +86,7 @@ const state = {
   },
   account: null,
   accountLoading: false,
+  accountReqSeq: 0,
   localReplays: [],
   accountScoreTab: "active",
   syncStatus: null,
@@ -101,6 +102,13 @@ function activePresets() {
 
 function playedLookupMap() {
   const map = new Map();
+  const tableKeys = state.result
+    ? state.result.query?.keys === 4
+      ? 4
+      : 7
+    : state.keys;
+  const accKeys = state.account?.key_count === 4 ? 4 : 7;
+  if (!state.account || accKeys !== tableKeys) return map;
   for (const item of state.account?.played_7k || []) {
     map.set(`${item.beatmap_id}:${item.mod}`, item);
   }
@@ -190,13 +198,22 @@ function changeMode() {
 }
 
 function updateKeyModeLabels(k) {
+  document.title = `mania ${k}k pp helper`;
+  if (document.body) document.body.dataset.keys = String(k);
   if ($("brand-key")) $("brand-key").textContent = `${k}k`;
+  if ($("footer-brand")) $("footer-brand").textContent = `mania ${k}k pp helper`;
+  if ($("footer-osu-link"))
+    $("footer-osu-link").href = `https://osu.ppy.sh/rankings/mania/global/performance?variant=${k}k`;
   if ($("context-mode-text"))
     $("context-mode-text").textContent = t(`osu!mania ${k}K · 0 pp to Top`);
   if ($("stat-rank-sub"))
     $("stat-rank-sub").textContent = t(`${k}K leaderboard`);
   if ($("stat-pp-label"))
     $("stat-pp-label").textContent = t(`${k}K performance`);
+  if ($("pp-empty-sub"))
+    $("pp-empty-sub").textContent = t(`Global ${k}K`);
+  if ($("pp-chart"))
+    $("pp-chart").setAttribute("aria-label", t(`${k}K player pp histogram`));
   if ($("maps-view-heading"))
     $("maps-view-heading").textContent = t(`${k}K Progression lookup table`);
   if ($("lookup-heading"))
@@ -205,10 +222,13 @@ function updateKeyModeLabels(k) {
     $("filter-unplayed-label").textContent = t(
       `Hide maps already in my ${k}K records`,
     );
-  if (!state.result && $("map-subtitle")) {
-    $("map-subtitle").textContent = t(
-      `${k}K beatmaps by star gradient, Rice/LN ratio and achieved pp`,
-    );
+  if (!state.result) {
+    if ($("pp-subtitle")) $("pp-subtitle").textContent = `${k}K pp`;
+    if ($("map-subtitle")) {
+      $("map-subtitle").textContent = t(
+        `${k}K beatmaps by star gradient, Rice/LN ratio and achieved pp`,
+      );
+    }
   }
   document.querySelectorAll("[data-key-mode]").forEach((btn) => {
     btn.classList.toggle("active", Number(btn.dataset.keyMode) === k);
@@ -651,8 +671,15 @@ function syncFilterUI() {
   });
   if ($("filter-clean")) $("filter-clean").checked = state.filters.hideOutliers;
   if ($("filter-unplayed")) {
-    $("filter-unplayed").disabled = !state.account;
-    $("filter-unplayed").checked = !!state.account && state.filters.hidePlayed;
+    const tableKeys = state.result
+      ? state.result.query?.keys === 4
+        ? 4
+        : 7
+      : state.keys;
+    const hasMatchingAccount =
+      !!state.account && (state.account.key_count === 4 ? 4 : 7) === tableKeys;
+    $("filter-unplayed").disabled = !hasMatchingAccount;
+    $("filter-unplayed").checked = hasMatchingAccount && state.filters.hidePlayed;
   }
   if ($("ladder-section"))
     $("ladder-section").hidden = state.mapLayout !== "ladder";
@@ -983,6 +1010,7 @@ async function runAccountAnalysis({
     toast(t("Enter an osu! username or user ID."));
     return;
   }
+  const reqSeq = ++state.accountReqSeq;
   state.accountLoading = true;
   const btn = $("account-submit");
   if (btn) {
@@ -1007,6 +1035,7 @@ async function runAccountAnalysis({
     };
 
     let data = await fetchForKeys(state.keys);
+    if (reqSeq !== state.accountReqSeq) return;
 
     // If user searched a single-mode player (e.g. Saragi: 4K 21,386pp / 7K 0pp) while on the empty mode, auto-switch!
     const otherK = state.keys === 4 ? 7 : 4;
@@ -1017,11 +1046,15 @@ async function runAccountAnalysis({
       (data?.deep?.counts?.unique_7k_analyzed || 0) === 0 &&
       otherPp >= 50
     ) {
-      await setKeyMode(otherK, { reloadAccount: false, autoSwitchTable: false });
+      await setKeyMode(otherK, { reloadAccount: false, autoSwitchTable: true });
       data = await fetchForKeys(otherK);
+      if (reqSeq !== state.accountReqSeq) return;
       toast(
         `检测到 ${data.username} 主修 ${otherK}K (${num(otherPp, 0)} pp)，已自动切换至 ${otherK}K 诊断视角`,
       );
+    }
+    if (state.account?.id && data?.id && state.account.id !== data.id) {
+      state.accountScoreTab = "active";
     }
     state.account = data;
     if (user) {
@@ -1039,13 +1072,15 @@ async function runAccountAnalysis({
     if (state.result) renderMapViews();
     if (switchTab) selectView("account");
   } catch (error) {
-    toast(errorMessage(error));
+    if (reqSeq === state.accountReqSeq) toast(errorMessage(error));
   } finally {
-    state.accountLoading = false;
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = `${icon("sparkles")} ${esc(t("Analyze account"))}`;
-      icons();
+    if (reqSeq === state.accountReqSeq) {
+      state.accountLoading = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `${icon("sparkles")} ${esc(t("Analyze account"))}`;
+        icons();
+      }
     }
   }
 }
@@ -1064,6 +1099,10 @@ async function executePrescription(prescId) {
     (p) => p.id === prescId,
   );
   if (!presc) return;
+  const accKey = state.account?.key_count || state.keys;
+  if (accKey !== state.keys) {
+    await setKeyMode(accKey, { reloadAccount: false, autoSwitchTable: false });
+  }
   Object.assign(state.filters, {
     style: presc.filters.style || "all",
     pattern: presc.filters.pattern || "all",
@@ -1138,7 +1177,7 @@ function renderAccountDashboard() {
   if (!acc || !acc.deep) {
     host.innerHTML = `<div class="empty-table account-empty">
       <h3>${esc(t("No account loaded yet"))}</h3>
-      <p class="muted small">${esc(t("Enter your osu! username / ID above or import local .osr replays to inspect Top 200 BPs, recent practice runs, buried 7K records, 320:300 ratio, LN tail leak diagnostics and 1-click progression tables."))}</p>
+      <p class="muted small">${esc(t("Enter your osu! username / ID above or import local .osr replays to inspect Top 200 BPs, recent practice runs, buried dual-key records, 320:300 ratio, LN tail leak diagnostics and 1-click progression tables."))}</p>
     </div>`;
     return;
   }
@@ -1267,26 +1306,37 @@ function renderAccountDashboard() {
 
       <section class="account-block">
         <div class="block-head">
-          <h3>Mania Tracker 7K 六维子技术栈</h3>
-          <span class="small muted">${acc.tracker_4k?.regular ? `对比 4K：常规 ${esc(acc.tracker_4k.regular.label)}${acc.tracker_4k.ln ? ` / LN ${esc(acc.tracker_4k.ln.label)}` : ""}` : "细分段位评估"}</span>
+          <h3>Mania Tracker ${accKey}K 六维子技术栈</h3>
+          <span class="small muted">${(() => {
+            const otherTr = accKey === 4 ? acc.tracker_7k : acc.tracker_4k;
+            return otherTr?.regular
+              ? `对比 ${otherKey}K：常规 ${esc(otherTr.regular.label)}${otherTr.ln ? ` / LN ${esc(otherTr.ln.label)}` : ""}`
+              : `${accKey}K 细分段位评估`;
+          })()}</span>
         </div>
         ${
           d.skill_items.length
             ? `<div class="skill-bars">
-                ${d.skill_items
-                  .map((sk) => {
-                    const pct = Math.min(100, Math.max(6, (sk.dan.rating / 13) * 100));
-                    return `<div class="skill-bar-row">
-                      <div class="skill-bar-meta">
-                        <span>${esc(sk.label)}</span>
-                        <strong>${esc(sk.dan.label)} <small class="muted">(${num(sk.dan.rating, 2)})</small></strong>
-                      </div>
-                      <div class="skill-bar-track"><div class="skill-bar-fill ${sk.id.startsWith("ln") ? "fill-mint" : "fill-pink"}" style="width:${pct}%"></div></div>
-                    </div>`;
-                  })
-                  .join("")}
+                ${(() => {
+                  const maxScale = Math.max(
+                    accKey === 4 ? 17 : 13,
+                    ...d.skill_items.map((x) => (x.dan?.rating || 0) * 1.05),
+                  );
+                  return d.skill_items
+                    .map((sk) => {
+                      const pct = Math.min(100, Math.max(6, (sk.dan.rating / maxScale) * 100));
+                      return `<div class="skill-bar-row">
+                        <div class="skill-bar-meta">
+                          <span>${esc(sk.label)}</span>
+                          <strong>${esc(sk.dan.label)} <small class="muted">(${num(sk.dan.rating, 2)})</small></strong>
+                        </div>
+                        <div class="skill-bar-track"><div class="skill-bar-fill ${sk.id.startsWith("ln") ? "fill-mint" : "fill-pink"}" style="width:${pct}%"></div></div>
+                      </div>`;
+                    })
+                    .join("");
+                })()}
               </div>`
-            : `<div class="empty-inline muted small">Mania Tracker 暂无该账号的 7K 细分技术栈记录（需积累更多 7K Ranked 成绩）。</div>`
+            : `<div class="empty-inline muted small">Mania Tracker 暂无该账号的 ${accKey}K 细分技术栈记录（需积累更多 ${accKey}K Ranked 成绩）。</div>`
         }
       </section>
     </div>
@@ -1296,7 +1346,7 @@ function renderAccountDashboard() {
         ? `<section class="account-block">
             <div class="block-head">
               <h3>旧图提准吃分潜力榜（最快涨分 Top ${num(d.refarm_targets.length)}）</h3>
-              <span class="small muted">你已经会打的在库 7K 谱面：清理少量 Miss / 200 即可直接暴涨单曲 pp</span>
+              <span class="small muted">你已经会打的在库 ${accKey}K 谱面：清理少量 Miss / 200 即可直接暴涨单曲 pp</span>
             </div>
             <div class="table-scroll">
               <table class="map-table compact-map-table">
@@ -1335,14 +1385,14 @@ function renderAccountDashboard() {
 
     <section class="account-block">
       <div class="block-head">
-        <h3>深度追回 7K 成绩与练习档案</h3>
+        <h3>${c.recovered_7k_scores > 0 ? `深度穿透追回 ${accKey}K 成绩与练习档案` : `${accKey}K 成绩档案与近期练习解析`}</h3>
         <div class="pill-row">
-          <button type="button" class="pill ${state.accountScoreTab === "active" ? "active" : ""}" data-acc-tab="active">有效 7K 代表作 (${num(d.active_scores.length)})</button>
-          <button type="button" class="pill ${state.accountScoreTab === "recent" ? "active" : ""}" data-acc-tab="recent">近期 24h 练习含失败 (${num(d.recent_scores.length)})</button>
-          <button type="button" class="pill ${state.accountScoreTab === "most_played" ? "active" : ""}" data-acc-tab="most_played">历史常打 7K 谱面 (${num(d.most_played_7k.length)})</button>
+          <button type="button" class="pill ${state.accountScoreTab === "active" ? "active" : ""}" data-acc-tab="active">有效 ${accKey}K 代表作 (${num(d.active_scores.length)}${c.unique_7k_analyzed > d.active_scores.length ? ` / 共${num(c.unique_7k_analyzed)}` : ""})</button>
+          <button type="button" class="pill ${state.accountScoreTab === "recent" ? "active" : ""}" data-acc-tab="recent">近期练习含失败 (${num(d.recent_scores.length)})</button>
+          <button type="button" class="pill ${state.accountScoreTab === "most_played" ? "active" : ""}" data-acc-tab="most_played">历史常打 ${accKey}K 谱面 (${num(d.most_played_7k.length)})</button>
         </div>
       </div>
-      ${renderAccountScoreTable(scoreTabRows, state.accountScoreTab)}
+      ${renderAccountScoreTable(scoreTabRows, state.accountScoreTab, accKey)}
     </section>
   `;
 
@@ -1367,7 +1417,7 @@ function renderAccountDashboard() {
     });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `${acc.username || "player"}_7k_deep_analysis.json`;
+    a.download = `${acc.username || "player"}_${accKey}k_deep_analysis.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   });
@@ -1385,13 +1435,13 @@ function renderAccountDashboard() {
   icons();
 }
 
-function renderAccountScoreTable(rows, tab) {
+function renderAccountScoreTable(rows, tab, accKey = state.keys) {
   if (!rows || !rows.length) {
-    return `<div class="empty-inline muted small">该分类下暂无 7K 记录。</div>`;
+    return `<div class="empty-inline muted small">该分类下暂无 ${accKey}K 记录。</div>`;
   }
   if (tab === "most_played") {
     return `<div class="table-scroll"><table class="map-table compact-map-table">
-      <thead><tr><th>常打 7K 谱面（含未上架段位/练习包）</th><th>状态</th><th>米面</th><th class="numeric">星级</th><th class="numeric">累计游玩次数</th><th>下载</th></tr></thead>
+      <thead><tr><th>常打 ${accKey}K 谱面（含未上架段位/练习包）</th><th>状态</th><th>米面</th><th class="numeric">星级</th><th class="numeric">累计游玩次数</th><th>下载</th></tr></thead>
       <tbody>
         ${rows
           .map((m) => {
@@ -1484,8 +1534,9 @@ function renderResult(preserveSelection = false) {
   $("stat-maps").textContent = num(s.maps);
   $("stat-map-note").textContent =
     `${num(s.unique_maps)} ${t("unique maps")} / ${num(s.sets)} ${t("sets")}`;
-  $("stat-player-note").textContent =
-    `${num(s.bp_complete)} complete BP collection${s.bp_complete === 1 ? "" : "s"}`;
+  $("stat-player-note").textContent = locale.startsWith("zh")
+    ? `${num(s.bp_complete)} 人完整 BP 入库`
+    : `${num(s.bp_complete)} complete BP collection${s.bp_complete === 1 ? "" : "s"}`;
   $("players-count").textContent = num(s.players);
   $("maps-count").textContent = num(s.maps);
   $("all-players").disabled = !s.players;
@@ -1511,8 +1562,9 @@ function renderResult(preserveSelection = false) {
     `${num(r.players.filter((p) => Number.isFinite(p.pp)).length)} ${t(`players with exact ${rk}K pp`)}`;
   $("map-subtitle").textContent =
     `${num(s.maps)} ${t("entries")} / ${num(r.coverage.total_scores)} ${t("best performances checked")}`;
-  $("frequency-subtitle").textContent =
-    `Distinct players out of ${num(s.players)} in this pool`;
+  $("frequency-subtitle").textContent = locale.startsWith("zh")
+    ? `当前分段样本池共 ${num(s.players)} 名 ${rk}K 玩家 · 按 0.25★ 严格递增分档`
+    : `Distinct players out of ${num(s.players)} in this pool`;
   r.maps.forEach((map, index) => {
     map.frequency_rank = index + 1;
     const rate = { HT: 0.75, NM: 1, DT: 1.5 }[map.mod];
@@ -1566,7 +1618,7 @@ function drawChart(
   const labels = bins.map((b) => (categorical ? b.label : rangeLabel(b, unit)));
   const select = $(`${name}-bins`);
   select.innerHTML =
-    '<option value="">Choose an interval</option>' +
+    `<option value="">${esc(t("Choose an interval"))}</option>` +
     bins
       .map(
         (b, i) =>
@@ -1681,7 +1733,9 @@ function drawChart(
 function renderCharts() {
   const r = state.result;
   if (!r) return;
+  const rk = r.query?.keys === 4 ? 4 : 7;
   drawChart("pp", histogram(r.players, "pp"), {
+    axis: `${rk}K pp`,
     onSelect: (bin, label) =>
       openPlayerDetail(
         "pp-detail",
@@ -1748,13 +1802,14 @@ function drawMapsChart() {
       );
     },
   });
+  const rk = state.result.query?.keys === 4 ? 4 : 7;
   $("maps-chart").setAttribute(
     "aria-label",
     metricKey === "stars"
-      ? t("7K beatmap star rating histogram")
+      ? t(`${rk}K beatmap star rating histogram`)
       : metricKey === "pp_median"
-        ? t("7K beatmap achieved pp histogram")
-        : t("7K beatmap perfect pp histogram"),
+        ? t(`${rk}K beatmap achieved pp histogram`)
+        : t(`${rk}K beatmap perfect pp histogram`),
   );
 }
 
@@ -1995,15 +2050,46 @@ function countryName(player) {
     : player.country || "Unknown";
 }
 
+const GREEK_DAN_SYMBOLS = {
+  alpha: "α",
+  beta: "β",
+  gamma: "γ",
+  delta: "δ",
+  epsilon: "ε",
+  zeta: "ζ",
+  eta: "η",
+  theta: "θ",
+  iota: "ι",
+  kappa: "κ",
+  lambda: "λ",
+  omega: "Ω",
+  tachyon: "⚡",
+  luminal: "✦",
+};
+
 function danCell(dan, side) {
-  if (!dan) return '<span class="muted small">Not available</span>';
+  if (!dan) return `<span class="muted small">${esc(t("Not available"))}</span>`;
   const badge = danBadge(dan.label, side);
-  if (!badge) return esc(dan.label);
+  const raw = String(dan.label || "").trim();
+  const suffix = badge ? badge.suffix : raw.match(/[+-]+$/)?.[0] || "";
   const tone =
-    { "--": "low", "-": "mid-low", "+": "mid-high", "++": "high" }[
-      badge.suffix
-    ] || "mid";
-  return `<span class="dan-badge" title="${esc(dan.label)}"><span class="dan-badge-art"><img src="${badge.src}" alt="${esc(dan.label)}" loading="lazy">${badge.suffix ? `<b class="dan-suffix ${tone}">${esc(badge.suffix)}</b>` : ""}</span><span class="dan-label">${esc(dan.label)}</span></span>`;
+    { "--": "low", "-": "mid-low", "+": "mid-high", "++": "high" }[suffix] ||
+    "mid";
+  if (badge) {
+    return `<span class="dan-badge" title="${esc(raw)}"><span class="dan-badge-art"><img src="${badge.src}" alt="${esc(raw)}" loading="lazy">${suffix ? `<b class="dan-suffix ${tone}">${esc(suffix)}</b>` : ""}</span><span class="dan-label">${esc(raw)}</span></span>`;
+  }
+  const baseClean = raw
+    .replace(/[+-]+$/, "")
+    .replace(/\s*dan$/i, "")
+    .trim();
+  const lower = baseClean.toLowerCase();
+  const emblem =
+    GREEK_DAN_SYMBOLS[lower] ||
+    (/^\d+$/.test(lower) ? lower : baseClean.slice(0, 3).toUpperCase());
+  const displayLabel = GREEK_DAN_SYMBOLS[lower]
+    ? baseClean.charAt(0).toUpperCase() + baseClean.slice(1) + suffix
+    : raw;
+  return `<span class="dan-badge" title="${esc(raw)}"><span class="dan-badge-art"><span class="dan-badge-emblem ${side === "ln" ? "emblem-ln" : "emblem-rc"}">${esc(emblem)}</span>${suffix ? `<b class="dan-suffix ${tone}">${esc(suffix)}</b>` : ""}</span><span class="dan-label">${esc(displayLabel)}</span></span>`;
 }
 
 function mapRow(map, bulk) {

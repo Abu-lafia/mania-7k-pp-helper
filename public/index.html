@@ -13,10 +13,10 @@
       type="font/ttf"
       crossorigin
     />
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="style.css?v=20261222" />
     <script src="vendor/chart.js" defer></script>
     <script src="vendor/lucide.js" defer></script>
-    <script src="app.js" type="module"></script>
+    <script src="app.js?v=20261222" type="module"></script>
   </head>
   <body>
     <header class="app-header">
@@ -172,7 +172,7 @@
               <i data-lucide="user-search"></i>
               <div>
                 <strong>Deep account reader</strong>
-                <span class="muted small">API v2 Top 200 BP · Recent &amp; fails · Buried 7K · .osr · Dan radar</span>
+                <span id="account-bar-sub" class="muted small">API v2 Top 200 BP · Recent &amp; fails · Dual-key recovery · .osr · Dan radar</span>
               </div>
             </div>
             <div class="account-controls">
@@ -217,7 +217,7 @@
               />
             </div>
             <div class="advanced-field">
-              <label for="osr-input">Import local .osr replays (parsed locally, supports practice/unranked 7K)</label>
+              <label for="osr-input">Import local .osr replays (parsed locally, supports practice/unranked 4K &amp; 7K)</label>
               <div class="osr-row">
                 <input id="osr-input" type="file" accept=".osr" multiple />
                 <span id="osr-status" class="small muted">No .osr selected</span>
@@ -354,7 +354,7 @@
           <div class="chart-empty" id="pp-empty">
             <i data-lucide="chart-no-axes-combined"></i>
             <h3>No player data</h3>
-            <span>Global 7K</span>
+            <span id="pp-empty-sub">Global 7K</span>
           </div>
         </div>
         <div id="pp-bin-controls" class="bin-controls" hidden>
@@ -634,16 +634,17 @@
           <div class="empty-table account-empty">
             <h3>No account loaded yet</h3>
             <p class="muted small">
-              Enter your osu! username / ID above or import local .osr replays to inspect Top 200 BPs, recent practice runs, buried 7K records, 320:300 ratio, LN tail leak diagnostics and 1-click progression tables.
+              Enter your osu! username / ID above or import local .osr replays to inspect Top 200 BPs, recent practice runs, buried dual-key records, 320:300 ratio, LN tail leak diagnostics and 1-click progression tables.
             </p>
           </div>
         </div>
       </section>
 
       <footer>
-        <span>mania 7k pp helper</span>
+        <span id="footer-brand">mania 7k pp helper</span>
         <div>
           <a
+            id="footer-osu-link"
             href="https://osu.ppy.sh/rankings/mania/global/performance?variant=7k"
             target="_blank"
             rel="noreferrer"
@@ -672,15 +673,15 @@
       <div class="dialog-body prose">
         <h3>0 pp to Top progression table</h3>
         <p>
-          Global 7K ranks (#1-#10,000) and PP cohorts (0-40,000 pp) from osu!. For sub-2,500 pp beginner ranges below the public #10,000 leaderboard floor, entry-level native 7K maps are mined from frontier #9,751-#10,000 BPs and capped to beginner single-play PP. Beatmaps are organized into 0.25-star progression tiers and tagged by exact Rice/LN ratio and note patterns.
+          Global 4K &amp; 7K ranks (#1-#10,000) and full-server active PP cohorts (0-40,000 pp) from osu!. Beatmaps are organized into 0.25-star progression tiers and tagged by exact Rice/LN ratio and note patterns.
         </p>
         <h3>Deep account analysis &amp; JSON API</h3>
         <p>
-          Reads osu! API v2 Top 200 mania BPs, pinned scores, recent 50 plays (including failed runs), top 100 most-played maps (recovering 7K scores buried behind 4K BPs), optional local .osr replay headers, and Mania Tracker 7K/4K sub-skills. Programmatic JSON endpoint: GET /api/player/analyze?user=&lt;id|username&gt;&amp;refresh=0|1 (or POST /api/player/analyze with bearer_token / local_replays).
+          Reads osu! API v2 Top 200 mania BPs, pinned scores, recent 50 plays (including failed runs), most-played maps (recovering buried dual-key 4K/7K scores), optional local .osr replay headers, and Mania Tracker 4K/7K sub-skills. Programmatic JSON endpoint: GET /api/player/analyze?user=&lt;id|username&gt;&amp;keys=4|7&amp;refresh=0|1 (or POST /api/player/analyze with bearer_token / local_replays).
         </p>
         <h3>Best performances &amp; pattern forensics</h3>
         <p>
-          Only native 7K mania maps enter the pool; standard-mode converts and difficulty-altering EZ/HR scores are excluded. rosu-pp-js 4.0.1 and .osu HitObject forensics compute exact LN%, average LN hold ms, active/peak NPS, chord density, jack density, 96%/98%/SS PP, and cohort median achieved PP &amp; accuracy.
+          Only native 4K or 7K mania maps enter their respective pools; standard-mode converts and difficulty-altering EZ/HR scores are excluded. rosu-pp-js 4.0.1 and .osu HitObject forensics compute exact LN%, average LN hold ms, active/peak NPS, chord density, jack density, 96%/98%/SS PP, and cohort median achieved PP &amp; accuracy.
         </p>
         <h3>Local storage &amp; downloads</h3>
         <p>
